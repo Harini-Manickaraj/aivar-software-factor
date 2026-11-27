@@ -1,0 +1,256 @@
+﻿import json
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+
+import tools
+
+load_dotenv()
+
+MODEL_CHAIN = [
+    os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+    "gemini-2.5-flash-lite",
+]
+
+# Map tool names to actual Python functions in tools.py
+TOOL_REGISTRY: Dict[str, Callable[..., Any]] = {
+    "list_files": tools.list_files,
+    "read_file": tools.read_file,
+    "write_file": tools.write_file,
+    "edit_file": tools.edit_file,
+    "grep_search": tools.grep_search,
+    "todo_write": tools.todo_write,
+    "run_command": tools.run_command,
+}
+
+
+@dataclass
+class AgentRunResult:
+    role: str
+    success: bool
+    summary: str
+    steps_used: int = 0
+    total_tokens: int = 0
+    elapsed_sec: float = 0.0
+    artifacts_touched: List[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+
+def _truncate_output(text: str, max_chars: int = 6000) -> str:
+    if len(text) <= max_chars:
+        return text
+    half = max_chars // 2
+    return (
+        text[:half]
+        + f"\n\n... [TRUNCATED {len(text) - max_chars} CHARS FOR CONTEXT SAFETY] ...\n\n"
+        + text[-half:]
+    )
+
+
+def _trim_history(contents: List[types.Content], max_messages: int = 24) -> List[types.Content]:
+    """Keep initial user prompt and slice safely at a clean user text boundary."""
+    if len(contents) <= max_messages:
+        return contents
+    head = contents[:1]
+    tail = contents[-(max_messages - 1):]
+    while tail:
+        first = tail[0]
+        is_user_text = first.role == "user" and any(
+            getattr(p, "text", None) for p in (first.parts or [])
+        )
+        if is_user_text:
+            break
+        tail.pop(0)
+    return head + tail
+
+
+class SpecializedAgent:
+    """Bounded ReAct agent restricted to a role-specific subset of sandboxed tools."""
+
+    def __init__(
+        self,
+        role: str,
+        system_prompt: str,
+        allowed_tools: List[str],
+        max_steps: int = 12,
+    ):
+        self.role = role
+        self.system_prompt = system_prompt
+        self.allowed_tools = [t for t in allowed_tools if t in TOOL_REGISTRY]
+        self.max_steps = max_steps
+
+    def _build_tool_declarations(self) -> List[types.Tool]:
+        if not self.allowed_tools:
+            return []
+        fns = [TOOL_REGISTRY[name] for name in self.allowed_tools]
+        return [types.Tool(function_declarations=[types.FunctionDeclaration.from_callable(client=None, callable=fn) for fn in fns])]
+
+    def _call_gemini(
+        self,
+        client: genai.Client,
+        contents: List[types.Content],
+        tool_config: List[types.Tool],
+    ) -> types.GenerateContentResponse:
+        last_err: Optional[Exception] = None
+        for model_name in MODEL_CHAIN:
+            for attempt in range(2):
+                try:
+                    return client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=types.GenerateContentConfig(
+                            system_instruction=self.system_prompt,
+                            tools=tool_config if tool_config else None,
+                            automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                                disable=True
+                            ),
+                            temperature=0.2,
+                        ),
+                    )
+                except Exception as exc:
+                    last_err = exc
+                    msg = str(exc)
+                    if any(code in msg for code in ("429", "500", "502", "503", "504")):
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    raise
+        raise RuntimeError(f"[{self.role}] All models failed: {last_err}")
+
+    def run(
+        self,
+        task_prompt: str,
+        on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
+        confirm_fn: Optional[Callable[[str], bool]] = None,
+    ) -> AgentRunResult:
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            return AgentRunResult(
+                role=self.role,
+                success=False,
+                summary="GEMINI_API_KEY is missing.",
+                error="Missing GEMINI_API_KEY in .env",
+            )
+
+        client = genai.Client(api_key=api_key)
+        tool_decls = self._build_tool_declarations()
+        contents: List[types.Content] = [
+            types.Content(role="user", parts=[types.Part.from_text(text=task_prompt)])
+        ]
+
+        start_time = time.time()
+        total_tokens = 0
+        artifacts_touched: List[str] = []
+        recent_signatures: List[str] = []
+
+        def emit(payload: Dict[str, Any]) -> None:
+            if on_event:
+                on_event({"role": self.role, **payload})
+
+        emit({"type": "agent_start", "message": f"{self.role} started."})
+
+        for step in range(1, self.max_steps + 1):
+            contents = _trim_history(contents)
+            try:
+                response = self._call_gemini(client, contents, tool_decls)
+            except Exception as exc:
+                return AgentRunResult(
+                    role=self.role,
+                    success=False,
+                    summary=f"{self.role} failed during model inference: {exc}",
+                    steps_used=step,
+                    total_tokens=total_tokens,
+                    elapsed_sec=round(time.time() - start_time, 2),
+                    artifacts_touched=artifacts_touched,
+                    error=str(exc),
+                )
+
+            usage = getattr(response, "usage_metadata", None)
+            if usage:
+                total_tokens += getattr(usage, "total_token_count", 0) or 0
+
+            candidate = response.candidates[0] if response.candidates else None
+            model_content = candidate.content if candidate else None
+            if not model_content or not model_content.parts:
+                break
+
+            contents.append(model_content)
+            fn_calls = [p.function_call for p in model_content.parts if getattr(p, "function_call", None)]
+
+            if not fn_calls:
+                final_text = "\n".join(
+                    p.text for p in model_content.parts if getattr(p, "text", None)
+                ).strip()
+                emit({"type": "agent_done", "step": step, "summary": final_text})
+                return AgentRunResult(
+                    role=self.role,
+                    success=True,
+                    summary=final_text or f"{self.role} completed.",
+                    steps_used=step,
+                    total_tokens=total_tokens,
+                    elapsed_sec=round(time.time() - start_time, 2),
+                    artifacts_touched=sorted(set(artifacts_touched)),
+                )
+
+            response_parts: List[types.Part] = []
+            for fc in fn_calls:
+                fn_name = fc.name
+                fn_args = dict(fc.args) if fc.args else {}
+                sig = f"{fn_name}:{json.dumps(fn_args, sort_keys=True)}"
+                recent_signatures.append(sig)
+
+                emit({"type": "tool_call", "step": step, "tool": fn_name, "args": fn_args})
+
+                if fn_name not in self.allowed_tools:
+                    result_str = f"Error: Role '{self.role}' is not permitted to call '{fn_name}'."
+                elif recent_signatures.count(sig) >= 3:
+                    result_str = (
+                        f"Error: Repeated identical call '{fn_name}' blocked to prevent loop. "
+                        "Try a different approach or finalize your output."
+                    )
+                else:
+                    try:
+                        if fn_name == "run_command" and confirm_fn is not None:
+                            result_str = tools.run_command(
+                                fn_args.get("command", ""),
+                                confirm_fn=confirm_fn,
+                            )
+                        else:
+                            result_str = str(TOOL_REGISTRY[fn_name](**fn_args))
+                    except Exception as exc:
+                        result_str = f"Tool execution error in {fn_name}: {exc}"
+
+                if fn_name in ("write_file", "edit_file") and "file_path" in fn_args:
+                    artifacts_touched.append(str(fn_args["file_path"]))
+
+                trimmed_obs = _truncate_output(result_str)
+                emit({
+                    "type": "tool_result",
+                    "step": step,
+                    "tool": fn_name,
+                    "output": trimmed_obs[:500],
+                })
+
+                response_parts.append(
+                    types.Part.from_function_response(
+                        name=fn_name,
+                        response={"result": trimmed_obs},
+                    )
+                )
+
+            contents.append(types.Content(role="user", parts=response_parts))
+
+        return AgentRunResult(
+            role=self.role,
+            success=False,
+            summary=f"{self.role} reached max_steps ({self.max_steps}) without finishing.",
+            steps_used=self.max_steps,
+            total_tokens=total_tokens,
+            elapsed_sec=round(time.time() - start_time, 2),
+            artifacts_touched=sorted(set(artifacts_touched)),
+            error="max_steps_exceeded",
+        )
