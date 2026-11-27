@@ -13,9 +13,10 @@ import tools
 load_dotenv()
 
 MODEL_CHAIN = [
-    os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+    os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+    "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
-    "gemini-2.5-flash",
+    "gemini-3.7-flash",
 ]
 
 # Map tool names to actual Python functions in tools.py
