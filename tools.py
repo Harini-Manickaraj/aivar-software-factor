@@ -271,13 +271,16 @@ def todo_write(tasks: list[str] | None = None, completed: list[str] | None = Non
     return f"Plan updated ({len(completed_set)}/{len(active_tasks)} completed)."
 
 
-def run_command(command: str, auto_approve: bool = False) -> str:
+def run_command(command: str, auto_approve: bool = False, confirm_fn=None) -> str:
     """Runs a shell command inside WORKSPACE_DIR with denylist filtering and HITL approval."""
     for blocked in COMMAND_DENYLIST:
         if re.search(blocked, command, flags=re.IGNORECASE):
             return f"Security Error: Command blocked by denylist policy (matched `{blocked}`)."
 
-    if not auto_approve:
+    if not auto_approve and confirm_fn is not None:
+        if not confirm_fn(command):
+            return "Command cancelled by user."
+    elif not auto_approve:
         print(f"\n⚠️  [HIGH RISK] Agent wants to run command: {command}")
         approval = input("Allow execution? [y/n]: ").strip().lower()
         if approval != "y":
