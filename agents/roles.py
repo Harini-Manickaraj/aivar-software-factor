@@ -57,11 +57,11 @@ def create_sdlc_agents() -> Dict[str, SpecializedAgent]:
     qa_debugger = SpecializedAgent(
         role="QA & Debugger",
         allowed_tools=["list_files", "read_file", "write_file", "edit_file", "grep_search", "run_command"],
-        max_steps=8,
+        max_steps=10,
         system_prompt=(
             "You are the QA & Debugger Agent in an autonomous Software Factory.\n"
             "1. Inspect `.factory/01_requirements.md`, `.factory/02_architecture.md`, and the source files at the workspace root (never prefix paths with `workspace/`).\n"
-            "2. Write comprehensive `unittest` test suites at the workspace root (e.g., `file_path='test_password_checker.py'`) covering normal flows, "
+            "2. Ensure all test files use Python's standard library `unittest` (if a test file imports `pytest`, rewrite it to `unittest.TestCase` immediately) at the workspace root covering normal flows, "
             "edge cases, and error handling.\n"
             "3. Run the test suite via `run_command` (`python -m unittest discover -v`).\n"
             "4. If ANY test fails or reveals a bug in the production code or test file, diagnose the traceback, "
@@ -73,7 +73,7 @@ def create_sdlc_agents() -> Dict[str, SpecializedAgent]:
     writer = SpecializedAgent(
         role="Technical Writer",
         allowed_tools=["list_files", "read_file", "write_file"],
-        max_steps=8,
+        max_steps=10,
         system_prompt=(
             "You are the Technical Writer Agent in an autonomous Software Factory.\n"
             "1. Use `list_files` and `read_file` to inspect `.factory/01_requirements.md`, "
