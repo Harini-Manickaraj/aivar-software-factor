@@ -14,6 +14,7 @@ load_dotenv()
 
 MODEL_CHAIN = [
     os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+    "gemini-3.7-flash",
     "gemini-3.8-flash",
 ]
 
@@ -98,7 +99,7 @@ class SpecializedAgent:
     ) -> types.GenerateContentResponse:
         last_err: Optional[Exception] = None
         for model_name in MODEL_CHAIN:
-            for attempt in range(2):
+            for attempt in range(3):
                 try:
                     return client.models.generate_content(
                         model=model_name,
