@@ -88,3 +88,21 @@ flowchart TD
 
 * **Automated Test Suite (`tests/test_factory.py`):** All 4 unit and integration tests pass (`python -m unittest discover -s tests -v`), verifying 5-stage orchestration, least-privilege role scoping, sandbox path traversal blocks, and FastAPI endpoints.
 * **Live End-to-End Factory Run (`password_checker.py`):** Completed all 5 SDLC stages (`Factory Succeeded`) in **25 steps** and **73.37 seconds** (`69,436` total tokens), with Stage 4 self-healing failing test assertions and verifying the full `unittest` suite in 5 steps (`8.78s`).
+
+---
+
+## 7. Design Alternatives Rejected & Current Limitations
+
+### 7.1 Architectural Alternatives Rejected
+
+| Decision Area | Chosen Approach | Alternative Rejected | Why Rejected |
+| :--- | :--- | :--- | :--- |
+| **Inter-Agent State** | Structured `.factory/*.md` & `.py` files on disk | Passing full multi-turn chat history across stages | Shared chat logs inflate token cost quadratically and distract downstream agents with early reasoning noise. |
+| **Test Execution** | Deterministic `unittest` pre-flight + post-edit auto-run | Letting the QA LLM decide when to run tests and stop | LLMs frequently waste turns re-reading files or exceed `max_steps` after tests already pass. |
+| **Tool Permissions** | Per-role allowlists (`agents/roles.py`) enforced at schema & dispatch | Giving all 5 agents identical full-access tools | Allowing planning/doc agents to execute shell commands violates least privilege and increases blast radius. |
+| **Framework Choice** | Custom Python ReAct loop (`agents/base_agent.py`) + FastAPI | Heavy multi-agent frameworks (LangGraph / CrewAI) | Writing the loop directly preserves transparent control over step budgets, Gemini failover, HITL gates, and SSE events. |
+
+### 7.2 Current Limitations & Future Work
+* **Single-Language Execution Focus:** Stage 4's deterministic test runner currently targets Python (`unittest`); supporting Node.js/Go/Rust requires pluggable language test adapters.
+* **Process-Level vs. Container Isolation:** `_safe_path()` and `COMMAND_DENYLIST` isolate filesystem paths and dangerous shell patterns at the Python process level; multi-tenant deployments should wrap `run_command` inside ephemeral Docker containers.
+* **Sequential Pipeline Topology:** Stages 1–5 execute sequentially; large multi-module apps could parallelize Stage 3 file generation across independent modules.
