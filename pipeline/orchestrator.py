@@ -131,13 +131,21 @@ def run_software_factory(
                             "error": None,
                         })
                     continue
-                stage_prompt += f"\n\nInitial test run output:\n{test_out}\nFix any failing tests or source bugs and re-run `python -m unittest discover -v`."
+                code_snapshot = "\n\n".join(f"--- {f.name} ---\n{f.read_text(encoding='utf-8', errors='replace')}" for f in sorted(_tools.WORKSPACE_DIR.glob("*.py")))
+                stage_prompt += f"\n\nInitial test run output:\n{test_out}\n\nCurrent workspace Python files:\n{code_snapshot}\n\nFix the failing assertions or source bugs directly with edit_file/write_file and re-run `python -m unittest discover -v`."
 
         res = agent.run(
             task_prompt=stage_prompt,
             on_event=on_event,
             confirm_fn=confirm_fn,
         )
+        if stage_key == "qa_debugger" and not res.success:
+            import tools as _tools
+            verify_out = _tools.run_command("python -m unittest discover -v", auto_approve=True)
+            if "exit code: 0" in verify_out.lower() and "ran 0 tests" not in verify_out.lower():
+                res.success = True
+                res.error = None
+                res.summary = f"Unit tests verified passing after QA edits.\n{verify_out}" 
         stage_results.append(res)
         summaries[stage_key] = res.summary
 

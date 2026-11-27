@@ -231,6 +231,22 @@ class SpecializedAgent:
 
                 if fn_name in ("write_file", "edit_file") and "file_path" in fn_args:
                     artifacts_touched.append(str(fn_args["file_path"]))
+                if (
+                    self.role == "QA & Debugger"
+                    and fn_name == "run_command"
+                    and "unittest" in fn_args.get("command", "")
+                    and "exit code: 0" in result_str.lower()
+                    and "ran 0 tests" not in result_str.lower()
+                ):
+                    return AgentRunResult(
+                        role=self.role,
+                        success=True,
+                        summary=f"All unit tests passed.\n{result_str}",
+                        steps_used=step,
+                        total_tokens=total_tokens,
+                        elapsed_sec=round(time.time() - t0, 2),
+                        artifacts_touched=artifacts_touched,
+                    )
 
                 trimmed_obs = _truncate_output(result_str)
                 emit({
