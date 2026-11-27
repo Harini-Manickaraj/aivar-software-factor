@@ -219,10 +219,11 @@ class SpecializedAgent:
                 else:
                     try:
                         if fn_name == "run_command" and confirm_fn is not None:
-                            result_str = tools.run_command(
-                                fn_args.get("command", ""),
-                                confirm_fn=confirm_fn,
-                            )
+                            cmd = fn_args.get("command", "")
+                            if not confirm_fn(cmd):
+                                result_str = "Command cancelled by user."
+                            else:
+                                result_str = tools.run_command(cmd, auto_approve=True)
                         else:
                             result_str = str(TOOL_REGISTRY[fn_name](**fn_args))
                     except Exception as exc:
