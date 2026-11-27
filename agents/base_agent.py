@@ -244,7 +244,7 @@ class SpecializedAgent:
                         summary=f"All unit tests passed.\n{result_str}",
                         steps_used=step,
                         total_tokens=total_tokens,
-                        elapsed_sec=round(time.time() - t0, 2),
+                        elapsed_sec=round(time.time() - start_time, 2),
                         artifacts_touched=artifacts_touched,
                     )
 
