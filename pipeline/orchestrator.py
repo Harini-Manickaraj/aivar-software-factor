@@ -95,6 +95,44 @@ def run_software_factory(
 
         stage_prompt = _build_stage_prompt(stage_key, user_request, summaries)
         agent = agents[stage_key]
+        if stage_key == "qa_debugger":
+            import tools as _tools
+            test_files = list(_tools.WORKSPACE_DIR.glob("test_*.py"))
+            if test_files and (confirm_fn is None or confirm_fn("python -m unittest discover -v")):
+                if on_event:
+                    on_event({"type": "tool_call", "stage_key": stage_key, "role": agent.role, "tool": "run_command", "args": {"command": "python -m unittest discover -v"}})
+                test_out = _tools.run_command("python -m unittest discover -v", auto_approve=True)
+                if on_event:
+                    on_event({"type": "tool_result", "stage_key": stage_key, "role": agent.role, "tool": "run_command", "result": test_out})
+                if "Exit code: 0" in test_out and "Ran 0 tests" not in test_out:
+                    stage_elapsed = round(time.time() - stage_t0, 2)
+                    from agents.base_agent import AgentRunResult
+                    res = AgentRunResult(
+                        role=agent.role,
+                        success=True,
+                        summary=f"All unit tests passed on first execution.\n{test_out}",
+                        steps_used=1,
+                        total_tokens=0,
+                        elapsed_sec=stage_elapsed,
+                    )
+                    stage_results.append(res)
+                    if on_event:
+                        on_event({
+                            "type": "stage_end",
+                            "stage_index": idx,
+                            "stage_key": stage_key,
+                            "stage_title": stage_title,
+                            "role": agent.role,
+                            "success": True,
+                            "steps_used": 1,
+                            "total_tokens": 0,
+                            "elapsed_sec": stage_elapsed,
+                            "summary": res.summary,
+                            "error": None,
+                        })
+                    continue
+                stage_prompt += f"\n\nInitial test run output:\n{test_out}\nFix any failing tests or source bugs and re-run `python -m unittest discover -v`."
+
         res = agent.run(
             task_prompt=stage_prompt,
             on_event=on_event,
