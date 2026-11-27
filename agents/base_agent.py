@@ -139,7 +139,7 @@ class SpecializedAgent:
                 error="Missing GEMINI_API_KEY in .env",
             )
 
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=45000))
         tool_decls = self._build_tool_declarations(client)
         contents: List[types.Content] = [
             types.Content(role="user", parts=[types.Part.from_text(text=task_prompt)])
