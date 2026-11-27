@@ -104,7 +104,7 @@ def run_software_factory(
                 test_out = _tools.run_command("python -m unittest discover -v", auto_approve=True)
                 if on_event:
                     on_event({"type": "tool_result", "stage_key": stage_key, "role": agent.role, "tool": "run_command", "result": test_out})
-                if "Exit code: 0" in test_out and "Ran 0 tests" not in test_out:
+                if "exit code: 0" in test_out.lower() and "Ran 0 tests" not in test_out:
                     stage_elapsed = round(time.time() - stage_t0, 2)
                     from agents.base_agent import AgentRunResult
                     res = AgentRunResult(
