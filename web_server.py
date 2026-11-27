@@ -115,6 +115,7 @@ async def start_factory(req: FactoryRunRequest) -> Dict[str, Any]:
     if not os.getenv("GEMINI_API_KEY", "").strip():
         raise HTTPException(status_code=400, detail="GEMINI_API_KEY is missing in .env")
 
+    reset_workspace()
     session_id = str(uuid.uuid4())
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()

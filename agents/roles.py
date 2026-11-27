@@ -57,7 +57,7 @@ def create_sdlc_agents() -> Dict[str, SpecializedAgent]:
     qa_debugger = SpecializedAgent(
         role="QA & Debugger",
         allowed_tools=["list_files", "read_file", "write_file", "edit_file", "grep_search", "run_command"],
-        max_steps=15,
+        max_steps=8,
         system_prompt=(
             "You are the QA & Debugger Agent in an autonomous Software Factory.\n"
             "1. Inspect `.factory/01_requirements.md`, `.factory/02_architecture.md`, and the source files at the workspace root (never prefix paths with `workspace/`).\n"
