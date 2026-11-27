@@ -13,8 +13,9 @@ import tools
 load_dotenv()
 
 MODEL_CHAIN = [
-    os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-    "gemini-2.5-flash-lite",
+    os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+    "gemini-3.8-flash",
+    "gemini-2.5-flash",
 ]
 
 # Map tool names to actual Python functions in tools.py
@@ -115,6 +116,8 @@ class SpecializedAgent:
                 except Exception as exc:
                     last_err = exc
                     msg = str(exc)
+                    if "404" in msg:
+                        break
                     if any(code in msg for code in ("429", "500", "502", "503", "504")):
                         time.sleep(1.5 * (attempt + 1))
                         continue
