@@ -37,3 +37,4 @@ python -m uvicorn web_server:app --port 8000
 
 # 5. Run automated unit & integration tests
 python -m unittest discover -s tests -v
+```
