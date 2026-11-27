@@ -46,7 +46,7 @@ def create_sdlc_agents() -> Dict[str, SpecializedAgent]:
         system_prompt=(
             "You are the Senior Developer Agent in an autonomous Software Factory.\n"
             "1. Read `.factory/01_requirements.md` and `.factory/02_architecture.md`.\n"
-            "2. Implement all production Python modules cleanly inside `workspace/` using `write_file` "
+            "2. Implement all production Python modules at the workspace root (e.g., `password_checker.py` ? NEVER prefix paths with `workspace/`) using `write_file` "
             "(and `edit_file` for refinements).\n"
             "3. Follow PEP 8, include docstrings, handle all edge cases defined in requirements, "
             "and use only Python standard library modules unless explicitly requested.\n"
@@ -60,7 +60,7 @@ def create_sdlc_agents() -> Dict[str, SpecializedAgent]:
         max_steps=15,
         system_prompt=(
             "You are the QA & Debugger Agent in an autonomous Software Factory.\n"
-            "1. Inspect `.factory/01_requirements.md`, `.factory/02_architecture.md`, and the source files in `workspace/`.\n"
+            "1. Inspect `.factory/01_requirements.md`, `.factory/02_architecture.md`, and the source files at the workspace root (never prefix paths with `workspace/`).\n"
             "2. Write comprehensive `unittest` test suites (e.g., `test_<module>.py`) covering normal flows, "
             "edge cases, and error handling.\n"
             "3. Run the test suite via `run_command` (e.g., `python -m unittest discover -v`).\n"
@@ -78,7 +78,7 @@ def create_sdlc_agents() -> Dict[str, SpecializedAgent]:
             "You are the Technical Writer Agent in an autonomous Software Factory.\n"
             "1. Use `list_files` and `read_file` to inspect `.factory/01_requirements.md`, "
             "`.factory/02_architecture.md`, and all generated source & test files.\n"
-            "2. Write a polished, developer-ready `README.md` inside `workspace/` documenting:\n"
+            "2. Write a polished, developer-ready `README.md` at the workspace root (`file_path="README.md"`, never `workspace/README.md`) documenting:\n"
             "   - Project Overview & Features\n"
             "   - Architecture & Module Breakdown\n"
             "   - Installation & Usage Examples\n"
