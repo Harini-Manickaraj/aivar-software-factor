@@ -84,11 +84,11 @@ class SpecializedAgent:
         self.allowed_tools = [t for t in allowed_tools if t in TOOL_REGISTRY]
         self.max_steps = max_steps
 
-    def _build_tool_declarations(self) -> List[types.Tool]:
+    def _build_tool_declarations(self, client: genai.Client) -> List[types.Tool]:
         if not self.allowed_tools:
             return []
         fns = [TOOL_REGISTRY[name] for name in self.allowed_tools]
-        return [types.Tool(function_declarations=[types.FunctionDeclaration.from_callable(client=None, callable=fn) for fn in fns])]
+        return [types.Tool(function_declarations=[types.FunctionDeclaration.from_callable(client=client, callable=fn) for fn in fns])]
 
     def _call_gemini(
         self,
@@ -137,7 +137,7 @@ class SpecializedAgent:
             )
 
         client = genai.Client(api_key=api_key)
-        tool_decls = self._build_tool_declarations()
+        tool_decls = self._build_tool_declarations(client)
         contents: List[types.Content] = [
             types.Content(role="user", parts=[types.Part.from_text(text=task_prompt)])
         ]
