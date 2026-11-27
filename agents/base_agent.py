@@ -14,9 +14,7 @@ load_dotenv()
 
 MODEL_CHAIN = [
     os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-    "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
-    "gemini-3.7-flash",
 ]
 
 # Map tool names to actual Python functions in tools.py
@@ -43,7 +41,7 @@ class AgentRunResult:
     error: Optional[str] = None
 
 
-def _truncate_output(text: str, max_chars: int = 6000) -> str:
+def _truncate_output(text: str, max_chars: int = 3500) -> str:
     if len(text) <= max_chars:
         return text
     half = max_chars // 2
@@ -140,7 +138,7 @@ class SpecializedAgent:
                 error="Missing GEMINI_API_KEY in .env",
             )
 
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000, retry_options=types.HttpRetryOptions(attempts=1)))
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=90000, retry_options=types.HttpRetryOptions(attempts=1)))
         tool_decls = self._build_tool_declarations(client)
         contents: List[types.Content] = [
             types.Content(role="user", parts=[types.Part.from_text(text=task_prompt)])
