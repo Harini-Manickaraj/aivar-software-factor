@@ -1,0 +1,262 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AIVAR Agentic Software Factory</title>
+  <style>
+    :root {
+      --bg: #0f172a; --panel: #1e293b; --card: #0b1220; --border: #334155;
+      --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8;
+      --green: #22c55e; --amber: #f59e0b; --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    header h1 { margin: 0; font-size: 1.05rem; letter-spacing: 0.3px; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: #1e3a8a; color: #93c5fd; }
+    .badge.running { background: #78350f; color: #fcd34d; }
+    .badge.done { background: #14532d; color: #86efac; }
+    .badge.error { background: #7f1d1d; color: #fca5a5; }
+    .pipeline-bar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 10px 20px; background: #111827; border-bottom: 1px solid var(--border); }
+    .stage-pill { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 0.78rem; transition: 0.2s; }
+    .stage-pill.active { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber); }
+    .stage-pill.pass { border-color: var(--green); }
+    .stage-pill.fail { border-color: var(--red); }
+    .stage-title { font-weight: 600; margin-bottom: 3px; }
+    .stage-meta { color: var(--muted); font-size: 0.72rem; }
+    .main { flex: 1; display: grid; grid-template-columns: 45% 55%; min-height: 0; }
+    .left, .right { display: flex; flex-direction: column; min-height: 0; padding: 14px; gap: 10px; }
+    .left { border-right: 1px solid var(--border); }
+    .presets { display: flex; gap: 6px; flex-wrap: wrap; }
+    button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 0.8rem; cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; font-weight: 600; }
+    button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    textarea { width: 100%; height: 68px; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: 0.85rem; resize: none; }
+    .controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .feed { flex: 1; overflow-y: auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 0.82rem; }
+    .event-card { background: var(--panel); border-left: 3px solid var(--accent); padding: 8px 10px; border-radius: 6px; }
+    .event-card.stage { border-left-color: var(--amber); font-weight: 600; }
+    .event-card.pass { border-left-color: var(--green); }
+    .event-card.err { border-left-color: var(--red); }
+    .approval-box { background: #451a03; border: 1px solid var(--amber); padding: 10px; border-radius: 8px; }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; align-items: center; }
+    .tab { padding: 5px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--border); font-size: 0.78rem; cursor: pointer; white-space: nowrap; }
+    .tab.active { background: #0369a1; border-color: var(--accent); }
+    pre { flex: 1; margin: 0; overflow: auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 0.8rem; line-height: 1.45; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AIVAR Agentic Software Factory — 5-Stage SDLC Workbench</h1>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span id="statusBadge" class="badge">Ready</span>
+      <button onclick="undoLast()">Undo Checkpoint</button>
+      <button onclick="resetWorkspace()">Reset Workspace</button>
+    </div>
+  </header>
+
+  <section class="pipeline-bar">
+    <div id="pill-analyst" class="stage-pill"><div class="stage-title">1. Product Analyst</div><div class="stage-meta">01_requirements.md</div></div>
+    <div id="pill-architect" class="stage-pill"><div class="stage-title">2. System Architect</div><div class="stage-meta">02_architecture.md</div></div>
+    <div id="pill-developer" class="stage-pill"><div class="stage-title">3. Senior Developer</div><div class="stage-meta">Source Modules</div></div>
+    <div id="pill-qa_debugger" class="stage-pill"><div class="stage-title">4. QA & Debugger</div><div class="stage-meta">Tests + Self-Heal</div></div>
+    <div id="pill-writer" class="stage-pill"><div class="stage-title">5. Technical Writer</div><div class="stage-meta">README.md</div></div>
+  </section>
+
+  <main class="main">
+    <section class="left">
+      <div class="presets">
+        <button onclick="setPreset('Build a Python password strength checker module password_checker.py with check_strength(password) returning score (0-4), label (weak/fair/good/strong), and feedback list, plus unit tests.')">Password Checker</button>
+        <button onclick="setPreset('Build a JSON-backed Task Manager module task_store.py supporting add_task, complete_task, delete_task, and list_tasks(status=None), plus comprehensive unit tests.')">JSON Task Manager</button>
+        <button onclick="setPreset('Build a CSV sales analytics utility csv_stats.py that parses transaction rows, filters invalid records, computes revenue summaries, and includes unit tests.')">CSV Sales Analytics</button>
+      </div>
+      <textarea id="promptInput" placeholder="Describe the software project for the 5-agent SDLC factory to specify, architect, build, test, and document..."></textarea>
+      <div class="controls">
+        <label style="font-size:0.8rem; color:var(--muted);"><input type="checkbox" id="autoApprove" checked /> Auto-approve QA test runs</label>
+        <button id="runBtn" class="primary" onclick="startFactory()">Run 5-Stage Factory</button>
+      </div>
+      <div id="feed" class="feed"></div>
+    </section>
+
+    <section class="right">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div id="tabs" class="tabs"></div>
+        <button onclick="showDiff()">View Last Diff</button>
+      </div>
+      <pre id="viewer">No workspace artifacts yet. Select a template or enter a prompt to launch the 5-stage SDLC pipeline.</pre>
+    </section>
+  </main>
+
+  <script>
+    let activeFile = null;
+    let currentSessionId = null;
+
+    function setPreset(text) {
+      document.getElementById('promptInput').value = text;
+    }
+
+    function setStatus(text, cls) {
+      const b = document.getElementById('statusBadge');
+      b.textContent = text;
+      b.className = 'badge ' + (cls || '');
+    }
+
+    function resetStagePills() {
+      ['analyst', 'architect', 'developer', 'qa_debugger', 'writer'].forEach(k => {
+        const el = document.getElementById('pill-' + k);
+        el.className = 'stage-pill';
+        el.querySelector('.stage-meta').textContent = 'Pending';
+      });
+    }
+
+    function addEventCard(html, cls = '') {
+      const feed = document.getElementById('feed');
+      const div = document.createElement('div');
+      div.className = 'event-card ' + cls;
+      div.innerHTML = html;
+      feed.appendChild(div);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    async function refreshWorkspace(selectFirst = false) {
+      const res = await fetch('/api/workspace');
+      const data = await res.json();
+      const tabs = document.getElementById('tabs');
+      tabs.innerHTML = '';
+      data.files.forEach(f => {
+        const btn = document.createElement('button');
+        btn.className = 'tab' + (f === activeFile ? ' active' : '');
+        btn.textContent = f;
+        btn.onclick = () => loadFile(f);
+        tabs.appendChild(btn);
+      });
+      if (data.files.length > 0 && (!activeFile || selectFirst || !data.files.includes(activeFile))) {
+        await loadFile(data.files[data.files.length - 1]);
+      }
+    }
+
+    async function loadFile(path) {
+      activeFile = path;
+      const res = await fetch('/api/file?path=' + encodeURIComponent(path));
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById('viewer').textContent = data.content;
+      document.querySelectorAll('.tab').forEach(t => {
+        t.classList.toggle('active', t.textContent === path);
+      });
+    }
+
+    async function showDiff() {
+      const res = await fetch('/api/diff');
+      const data = await res.json();
+      activeFile = null;
+      document.getElementById('viewer').textContent = data.diff;
+    }
+
+    async function undoLast() {
+      const res = await fetch('/api/undo', { method: 'POST' });
+      const data = await res.json();
+      addEventCard('<strong>Checkpoint Undo:</strong> ' + data.message);
+      await refreshWorkspace(true);
+    }
+
+    async function resetWorkspace() {
+      const res = await fetch('/api/reset', { method: 'POST' });
+      await res.json();
+      activeFile = null;
+      document.getElementById('tabs').innerHTML = '';
+      document.getElementById('viewer').textContent = 'Workspace cleared.';
+      document.getElementById('feed').innerHTML = '';
+      resetStagePills();
+      setStatus('Ready', '');
+    }
+
+    async function submitApproval(approved) {
+      if (!currentSessionId) return;
+      await fetch('/api/factory/approve/' + currentSessionId, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved })
+      });
+    }
+
+    async function startFactory() {
+      const prompt = document.getElementById('promptInput').value.trim();
+      if (!prompt) return;
+      const autoApprove = document.getElementById('autoApprove').checked;
+      const runBtn = document.getElementById('runBtn');
+      runBtn.disabled = true;
+      document.getElementById('feed').innerHTML = '';
+      resetStagePills();
+      setStatus('Running Pipeline...', 'running');
+
+      const res = await fetch('/api/factory/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, auto_approve_tests: autoApprove })
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        addEventCard('<strong>Error:</strong> ' + (err.detail || 'Failed to start'), 'err');
+        setStatus('Error', 'error');
+        runBtn.disabled = false;
+        return;
+      }
+
+      const { session_id } = await res.json();
+      currentSessionId = session_id;
+      const es = new EventSource('/api/factory/stream/' + session_id);
+
+      es.onmessage = async (ev) => {
+        const data = JSON.parse(ev.data);
+        if (data.type === 'stage_start') {
+          const pill = document.getElementById('pill-' + data.stage_key);
+          if (pill) {
+            pill.className = 'stage-pill active';
+            pill.querySelector('.stage-meta').textContent = 'Running...';
+          }
+          addEventCard(`[${data.stage_index}/5] ${data.stage_title}`, 'stage');
+        } else if (data.type === 'tool_call') {
+          addEventCard(`<strong>${data.role}</strong> → <code>${data.tool}</code>`);
+        } else if (data.type === 'tool_result') {
+          if (data.tool === 'write_file' || data.tool === 'edit_file') {
+            await refreshWorkspace(true);
+          }
+        } else if (data.type === 'approval_required') {
+          setStatus('Approval Needed', 'running');
+          addEventCard(
+            `<div class="approval-box"><strong>QA Command Approval:</strong> <code>${data.command}</code><br/><br/>` +
+            `<button class="primary" onclick="submitApproval(true)">Approve & Run</button> ` +
+            `<button onclick="submitApproval(false)">Cancel</button></div>`
+          );
+        } else if (data.type === 'stage_end') {
+          const pill = document.getElementById('pill-' + data.stage_key);
+          if (pill) {
+            pill.className = 'stage-pill ' + (data.success ? 'pass' : 'fail');
+            pill.querySelector('.stage-meta').textContent = `${data.steps_used} steps • ${data.elapsed_sec}s`;
+          }
+          addEventCard(
+            `<strong>${data.stage_title}:</strong> ${data.success ? 'PASSED' : 'FAILED'} (${data.steps_used} steps, ${data.total_tokens} tokens, ${data.elapsed_sec}s)`,
+            data.success ? 'pass' : 'err'
+          );
+          await refreshWorkspace();
+        } else if (data.type === 'pipeline_done') {
+          setStatus('Factory Succeeded', 'done');
+          addEventCard(`<strong>Pipeline Complete!</strong> Total: ${data.total_steps} steps, ${data.total_tokens} tokens in ${data.total_elapsed_sec}s.`, 'pass');
+          await refreshWorkspace();
+        } else if (data.type === 'pipeline_error') {
+          setStatus('Pipeline Failed', 'error');
+          addEventCard(`<strong>Failed at ${data.failed_stage}:</strong> ${data.error}`, 'err');
+        } else if (data.type === 'stream_close') {
+          es.close();
+          runBtn.disabled = false;
+        }
+      };
+    }
+
+    refreshWorkspace();
+  </script>
+</body>
+</html>
