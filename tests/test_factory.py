@@ -64,7 +64,6 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
             # Stage 4: QA & Debugger
             _mock_fn_response("write_file", {"file_path": "test_calc.py", "content": "import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2, 3), 5)\n"}),
             _mock_fn_response("run_command", {"command": "python -m unittest discover -v"}),
-            _mock_text_response("All tests passed."),
             # Stage 5: Technical Writer
             _mock_fn_response("write_file", {"file_path": "README.md", "content": "# Calc\nVerified module."}),
             _mock_text_response("Documentation complete."),
