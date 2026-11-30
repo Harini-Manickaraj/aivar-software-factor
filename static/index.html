@@ -6,51 +6,413 @@
   <title>AIVAR Agentic Software Factory</title>
   <style>
     :root {
-      --bg: #0f172a; --panel: #1e293b; --card: #0b1220; --border: #334155;
-      --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8;
-      --green: #22c55e; --amber: #f59e0b; --red: #ef4444;
+      --bg: #F8FAFC;
+      --surface: #FFFFFF;
+      --surface-soft: #F8FAFC;
+      --border: #CBD5E1;
+      --navy: #0F172A;
+      --navy-accent: #1E3A8A;
+      --navy-soft: #EFF6FF;
+      --text: #334155;
+      --muted: #64748B;
+      --green: #059669;
+      --green-soft: #ECFDF5;
+      --red: #DC2626;
+      --red-soft: #FEF2F2;
+      --amber: #D97706;
+      --amber-soft: #FFFBEB;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
-    header { padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    header h1 { margin: 0; font-size: 1.05rem; letter-spacing: 0.3px; }
-    .badge { padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: #1e3a8a; color: #93c5fd; }
-    .badge.running { background: #78350f; color: #fcd34d; }
-    .badge.done { background: #14532d; color: #86efac; }
-    .badge.error { background: #7f1d1d; color: #fca5a5; }
-    .pipeline-bar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 10px 20px; background: #111827; border-bottom: 1px solid var(--border); }
-    .stage-pill { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 0.78rem; transition: 0.2s; }
-    .stage-pill.active { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber); }
-    .stage-pill.pass { border-color: var(--green); }
-    .stage-pill.fail { border-color: var(--red); }
-    .stage-title { font-weight: 600; margin-bottom: 3px; }
-    .stage-meta { color: var(--muted); font-size: 0.72rem; }
-    .main { flex: 1; display: grid; grid-template-columns: 45% 55%; min-height: 0; }
-    .left, .right { display: flex; flex-direction: column; min-height: 0; padding: 14px; gap: 10px; }
-    .left { border-right: 1px solid var(--border); }
-    .presets { display: flex; gap: 6px; flex-wrap: wrap; }
-    button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 0.8rem; cursor: pointer; }
-    button:hover { border-color: var(--accent); }
-    button.primary { background: #0284c7; border-color: #0284c7; font-weight: 600; }
-    button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
-    textarea { width: 100%; height: 68px; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: 0.85rem; resize: none; }
-    .controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-    .feed { flex: 1; overflow-y: auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 0.82rem; }
-    .event-card { background: var(--panel); border-left: 3px solid var(--accent); padding: 8px 10px; border-radius: 6px; }
-    .event-card.stage { border-left-color: var(--amber); font-weight: 600; }
-    .event-card.pass { border-left-color: var(--green); }
-    .event-card.err { border-left-color: var(--red); }
-    .approval-box { background: #451a03; border: 1px solid var(--amber); padding: 10px; border-radius: 8px; }
-    .tabs { display: flex; gap: 6px; overflow-x: auto; align-items: center; }
-    .tab { padding: 5px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--border); font-size: 0.78rem; cursor: pointer; white-space: nowrap; }
-    .tab.active { background: #0369a1; border-color: var(--accent); }
-    pre { flex: 1; margin: 0; overflow: auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 0.8rem; line-height: 1.45; white-space: pre-wrap; }
+    body {
+      margin: 0;
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      padding: 12px 20px;
+      background: var(--navy);
+      color: #FFFFFF;
+      border-bottom: 1px solid #1E293B;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      color: #FFFFFF;
+    }
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    header button {
+      background: rgba(255, 255, 255, 0.1);
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    header button:hover {
+      background: rgba(255, 255, 255, 0.2);
+      border-color: #FFFFFF;
+    }
+    .badge {
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      background: var(--navy-accent);
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+    .badge.running {
+      background: var(--amber-soft);
+      color: #92400E;
+      border-color: var(--amber);
+    }
+    .badge.done {
+      background: var(--green-soft);
+      color: var(--green);
+      border-color: var(--green);
+    }
+    .badge.error {
+      background: var(--red-soft);
+      color: var(--red);
+      border-color: var(--red);
+    }
+
+    .pipeline-bar {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 10px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .stage-pill {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 0.78rem;
+      transition: all 0.2s ease;
+    }
+    .stage-pill.active {
+      background: var(--navy-accent);
+      border-color: var(--navy);
+      color: #FFFFFF;
+      box-shadow: 0 2px 6px rgba(30, 58, 138, 0.22);
+    }
+    .stage-pill.active .stage-title {
+      color: #FFFFFF;
+    }
+    .stage-pill.active .stage-meta {
+      color: #DBEAFE;
+    }
+    .stage-pill.pass {
+      background: var(--green-soft);
+      border-color: var(--green);
+    }
+    .stage-pill.pass .stage-title {
+      color: var(--green);
+    }
+    .stage-pill.pass .stage-meta {
+      color: #047857;
+    }
+    .stage-pill.fail {
+      background: var(--red-soft);
+      border-color: var(--red);
+    }
+    .stage-pill.fail .stage-title {
+      color: var(--red);
+    }
+    .stage-pill.fail .stage-meta {
+      color: #B91C1C;
+    }
+    .stage-title {
+      font-weight: 700;
+      color: var(--navy);
+      margin-bottom: 3px;
+    }
+    .stage-meta {
+      color: var(--muted);
+      font-size: 0.72rem;
+    }
+
+    .main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 44% 56%;
+      min-height: 0;
+    }
+    .left, .right {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 14px 16px;
+      gap: 10px;
+      background: var(--bg);
+    }
+    .left {
+      border-right: 1px solid var(--border);
+    }
+    .section-label {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--navy);
+    }
+    .presets {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    button {
+      background: var(--surface);
+      color: var(--navy);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover {
+      border-color: var(--navy-accent);
+      background: var(--navy-soft);
+    }
+    button.primary {
+      background: var(--navy-accent);
+      border-color: var(--navy-accent);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--navy);
+      border-color: var(--navy);
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    textarea {
+      width: 100%;
+      height: 72px;
+      background: var(--surface);
+      color: var(--navy);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-family: inherit;
+      font-size: 0.85rem;
+      line-height: 1.4;
+      resize: none;
+    }
+    textarea:focus, input[type="text"]:focus {
+      outline: none;
+      border-color: var(--navy-accent);
+      box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.12);
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .checkbox-label {
+      font-size: 0.8rem;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .feed {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.82rem;
+    }
+    .event-card {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--navy-accent);
+      padding: 8px 10px;
+      border-radius: 6px;
+      color: var(--text);
+    }
+    .event-card.stage {
+      background: var(--navy-soft);
+      border-left-color: var(--navy);
+      color: var(--navy);
+      font-weight: 600;
+    }
+    .event-card.pass {
+      background: var(--green-soft);
+      border-color: #A7F3D0;
+      border-left: 3px solid var(--green);
+      color: #065F46;
+    }
+    .event-card.err {
+      background: var(--red-soft);
+      border-color: #FECACA;
+      border-left: 3px solid var(--red);
+      color: var(--red);
+    }
+    .approval-box {
+      background: var(--amber-soft);
+      border: 1px solid var(--amber);
+      color: #78350F;
+      padding: 10px;
+      border-radius: 8px;
+    }
+    .tabs-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      align-items: center;
+      padding-bottom: 2px;
+    }
+    .tab {
+      padding: 5px 10px;
+      border-radius: 6px;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tab:hover {
+      border-color: var(--navy-accent);
+      background: var(--navy-soft);
+    }
+    .tab.active {
+      background: var(--navy-accent);
+      border-color: var(--navy-accent);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+    pre#viewer {
+      flex: 1;
+      min-height: 0;
+      margin: 0;
+      overflow: auto;
+      background: var(--surface);
+      color: var(--navy);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+    }
+
+    .runner-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .runner-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .runner-quick {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .runner-status {
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .runner-status.ok {
+      color: var(--green);
+    }
+    .runner-status.fail {
+      color: var(--red);
+    }
+    .runner-cmd-row {
+      display: flex;
+      gap: 6px;
+    }
+    .runner-cmd-row input[type="text"] {
+      flex: 1;
+      background: var(--surface-soft);
+      color: var(--navy);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+    }
+    pre#cmdOutput {
+      margin: 0;
+      min-height: 76px;
+      max-height: 150px;
+      overflow: auto;
+      background: var(--surface-soft);
+      color: var(--navy);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.76rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+    }
+    @media (max-width: 960px) {
+      .main {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+      }
+      .left {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .pipeline-bar {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
   </style>
 </head>
 <body>
   <header>
     <h1>AIVAR Agentic Software Factory — 5-Stage SDLC Workbench</h1>
-    <div style="display:flex; gap:8px; align-items:center;">
+    <div class="header-actions">
       <span id="statusBadge" class="badge">Ready</span>
       <button onclick="undoLast()">Undo Checkpoint</button>
       <button onclick="resetWorkspace()">Reset Workspace</button>
@@ -61,12 +423,13 @@
     <div id="pill-analyst" class="stage-pill"><div class="stage-title">1. Product Analyst</div><div class="stage-meta">01_requirements.md</div></div>
     <div id="pill-architect" class="stage-pill"><div class="stage-title">2. System Architect</div><div class="stage-meta">02_architecture.md</div></div>
     <div id="pill-developer" class="stage-pill"><div class="stage-title">3. Senior Developer</div><div class="stage-meta">Source Modules</div></div>
-    <div id="pill-qa_debugger" class="stage-pill"><div class="stage-title">4. QA & Debugger</div><div class="stage-meta">Tests + Self-Heal</div></div>
+    <div id="pill-qa_debugger" class="stage-pill"><div class="stage-title">4. QA &amp; Debugger</div><div class="stage-meta">Tests + Self-Heal</div></div>
     <div id="pill-writer" class="stage-pill"><div class="stage-title">5. Technical Writer</div><div class="stage-meta">README.md</div></div>
   </section>
 
   <main class="main">
     <section class="left">
+      <div class="section-label">Project Specification</div>
       <div class="presets">
         <button onclick="setPreset('Build a Python password strength checker module password_checker.py with check_strength(password) returning score (0-4), label (weak/fair/good/strong), and feedback list, plus unit tests.')">Password Checker</button>
         <button onclick="setPreset('Build a JSON-backed Task Manager module task_store.py supporting add_task, complete_task, delete_task, and list_tasks(status=None), plus comprehensive unit tests.')">JSON Task Manager</button>
@@ -74,24 +437,45 @@
       </div>
       <textarea id="promptInput" placeholder="Describe the software project for the 5-agent SDLC factory to specify, architect, build, test, and document..."></textarea>
       <div class="controls">
-        <label style="font-size:0.8rem; color:var(--muted);"><input type="checkbox" id="autoApprove" checked /> Auto-approve QA test runs</label>
+        <label class="checkbox-label"><input type="checkbox" id="autoApprove" checked /> Auto-approve QA test runs</label>
         <button id="runBtn" class="primary" onclick="startFactory()">Run 5-Stage Factory</button>
       </div>
+      <div class="section-label">Live Pipeline Activity</div>
       <div id="feed" class="feed"></div>
     </section>
 
     <section class="right">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <div class="tabs-bar">
         <div id="tabs" class="tabs"></div>
         <button onclick="showDiff()">View Last Diff</button>
       </div>
       <pre id="viewer">No workspace artifacts yet. Select a template or enter a prompt to launch the 5-stage SDLC pipeline.</pre>
+
+      <div class="runner-panel">
+        <div class="runner-header">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span class="section-label">Run in Workspace</span>
+            <div class="runner-quick">
+              <button onclick="runWorkspaceCommand('python -m unittest discover -v')">Run Tests (unittest)</button>
+              <button onclick="runDetectedApp()">Run App</button>
+              <button onclick="previewIndexHtml()">Preview index.html</button>
+            </div>
+          </div>
+          <span id="cmdStatus" class="runner-status">Idle</span>
+        </div>
+        <div class="runner-cmd-row">
+          <input id="cmdInput" type="text" placeholder="Enter command to run in workspace/ (e.g., python main.py)" onkeydown="if (event.key === 'Enter') runWorkspaceCommand()" />
+          <button id="cmdRunBtn" class="primary" onclick="runWorkspaceCommand()">Run</button>
+        </div>
+        <pre id="cmdOutput">Ready. Click a quick action or enter a command above to run inside workspace/.</pre>
+      </div>
     </section>
   </main>
 
   <script>
     let activeFile = null;
     let currentSessionId = null;
+    let workspaceFiles = [];
 
     function setPreset(text) {
       document.getElementById('promptInput').value = text;
@@ -123,17 +507,18 @@
     async function refreshWorkspace(selectFirst = false) {
       const res = await fetch('/api/workspace');
       const data = await res.json();
+      workspaceFiles = data.files || [];
       const tabs = document.getElementById('tabs');
       tabs.innerHTML = '';
-      data.files.forEach(f => {
+      workspaceFiles.forEach(f => {
         const btn = document.createElement('button');
         btn.className = 'tab' + (f === activeFile ? ' active' : '');
         btn.textContent = f;
         btn.onclick = () => loadFile(f);
         tabs.appendChild(btn);
       });
-      if (data.files.length > 0 && (!activeFile || selectFirst || !data.files.includes(activeFile))) {
-        await loadFile(data.files[data.files.length - 1]);
+      if (workspaceFiles.length > 0 && (!activeFile || selectFirst || !workspaceFiles.includes(activeFile))) {
+        await loadFile(workspaceFiles[workspaceFiles.length - 1]);
       }
     }
 
@@ -166,6 +551,7 @@
       const res = await fetch('/api/reset', { method: 'POST' });
       await res.json();
       activeFile = null;
+      workspaceFiles = [];
       document.getElementById('tabs').innerHTML = '';
       document.getElementById('viewer').textContent = 'Workspace cleared.';
       document.getElementById('feed').innerHTML = '';
@@ -180,6 +566,94 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ approved })
       });
+    }
+
+    async function runWorkspaceCommand(presetCmd = null) {
+      const input = document.getElementById('cmdInput');
+      const outEl = document.getElementById('cmdOutput');
+      const statusEl = document.getElementById('cmdStatus');
+      const runBtn = document.getElementById('cmdRunBtn');
+
+      const command = (presetCmd !== null ? presetCmd : input.value).trim();
+      if (!command) {
+        statusEl.textContent = 'Empty command';
+        statusEl.className = 'runner-status fail';
+        outEl.textContent = 'Please enter a command to run inside workspace/.';
+        return;
+      }
+      input.value = command;
+      runBtn.disabled = true;
+      statusEl.textContent = 'Running...';
+      statusEl.className = 'runner-status';
+      outEl.textContent = `$ ${command}\nRunning...`;
+
+      try {
+        const res = await fetch('/api/workspace/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          statusEl.textContent = `Blocked (${res.status})`;
+          statusEl.className = 'runner-status fail';
+          outEl.textContent = `$ ${command}\nError: ${data.detail || 'Command failed.'}`;
+          return;
+        }
+
+        const ok = data.exit_code === 0;
+        statusEl.textContent = `Exit Code: ${data.exit_code}`;
+        statusEl.className = 'runner-status ' + (ok ? 'ok' : 'fail');
+
+        const parts = [`$ ${command}`, `Exit Code: ${data.exit_code}`];
+        if (data.stdout && data.stdout.trim()) {
+          parts.push(`--- STDOUT ---\n${data.stdout.trimEnd()}`);
+        }
+        if (data.stderr && data.stderr.trim()) {
+          parts.push(`--- STDERR ---\n${data.stderr.trimEnd()}`);
+        }
+        if ((!data.stdout || !data.stdout.trim()) && (!data.stderr || !data.stderr.trim())) {
+          parts.push('(no output)');
+        }
+        outEl.textContent = parts.join('\n\n');
+      } catch (err) {
+        statusEl.textContent = 'Request Error';
+        statusEl.className = 'runner-status fail';
+        outEl.textContent = `$ ${command}\nRequest failed: ${err}`;
+      } finally {
+        runBtn.disabled = false;
+      }
+    }
+
+    async function runDetectedApp() {
+      await refreshWorkspace();
+      const nonTestPy = workspaceFiles.filter(
+        f => f.endsWith('.py') && !f.startsWith('.factory/') && !f.split('/').pop().startsWith('test_')
+      );
+      let target = null;
+      if (activeFile && nonTestPy.includes(activeFile)) {
+        target = activeFile;
+      } else if (nonTestPy.includes('main.py')) {
+        target = 'main.py';
+      } else if (nonTestPy.includes('app.py')) {
+        target = 'app.py';
+      } else if (nonTestPy.length > 0) {
+        target = nonTestPy[0];
+      }
+
+      if (!target) {
+        const statusEl = document.getElementById('cmdStatus');
+        statusEl.textContent = 'No Python app found';
+        statusEl.className = 'runner-status fail';
+        document.getElementById('cmdOutput').textContent =
+          'No runnable Python file found in workspace/. Generate a project or enter a custom command.';
+        return;
+      }
+      await runWorkspaceCommand(`python ${target}`);
+    }
+
+    function previewIndexHtml() {
+      window.open('/workspace-preview/index.html', '_blank', 'noopener');
     }
 
     async function startFactory() {
@@ -219,7 +693,7 @@
           }
           addEventCard(`[${data.stage_index}/5] ${data.stage_title}`, 'stage');
         } else if (data.type === 'tool_call') {
-          addEventCard(`<strong>${data.role}</strong> → <code>${data.tool}</code>`);
+          addEventCard(`<strong>${data.role}</strong> &rarr; <code>${data.tool}</code>`);
         } else if (data.type === 'tool_result') {
           if (data.tool === 'write_file' || data.tool === 'edit_file') {
             await refreshWorkspace(true);
@@ -228,14 +702,14 @@
           setStatus('Approval Needed', 'running');
           addEventCard(
             `<div class="approval-box"><strong>QA Command Approval:</strong> <code>${data.command}</code><br/><br/>` +
-            `<button class="primary" onclick="submitApproval(true)">Approve & Run</button> ` +
+            `<button class="primary" onclick="submitApproval(true)">Approve &amp; Run</button> ` +
             `<button onclick="submitApproval(false)">Cancel</button></div>`
           );
         } else if (data.type === 'stage_end') {
           const pill = document.getElementById('pill-' + data.stage_key);
           if (pill) {
             pill.className = 'stage-pill ' + (data.success ? 'pass' : 'fail');
-            pill.querySelector('.stage-meta').textContent = `${data.steps_used} steps • ${data.elapsed_sec}s`;
+            pill.querySelector('.stage-meta').textContent = `${data.steps_used} steps &bull; ${data.elapsed_sec}s`;
           }
           addEventCard(
             `<strong>${data.stage_title}:</strong> ${data.success ? 'PASSED' : 'FAILED'} (${data.steps_used} steps, ${data.total_tokens} tokens, ${data.elapsed_sec}s)`,

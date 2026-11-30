@@ -1,7 +1,9 @@
 ﻿import asyncio
 import json
 import os
+import re
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -23,6 +25,12 @@ app = FastAPI(title="AIVAR Agentic Software Factory Workbench")
 STATIC_DIR = Path(__file__).parent / "static"
 STATIC_DIR.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+tools.WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/workspace-preview",
+    StaticFiles(directory=str(tools.WORKSPACE_DIR), html=True),
+    name="workspace-preview",
+)
 
 SESSIONS: Dict[str, Dict[str, Any]] = {}
 
@@ -34,6 +42,10 @@ class FactoryRunRequest(BaseModel):
 
 class ApprovalDecision(BaseModel):
     approved: bool
+
+
+class WorkspaceRunRequest(BaseModel):
+    command: str
 
 
 def _list_workspace_files() -> List[str]:
@@ -106,6 +118,47 @@ def reset_workspace() -> Dict[str, Any]:
                 item.unlink(missing_ok=True)
     ws.mkdir(parents=True, exist_ok=True)
     return {"message": "Workspace reset cleanly.", "files": []}
+
+
+@app.post("/api/workspace/run")
+def run_workspace_command(req: WorkspaceRunRequest) -> Dict[str, Any]:
+    cmd = req.command.strip()
+    if not cmd:
+        raise HTTPException(status_code=400, detail="Command cannot be empty.")
+
+    for blocked in tools.COMMAND_DENYLIST:
+        if re.search(blocked, cmd, flags=re.IGNORECASE):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Security Error: Command blocked by denylist policy (matched `{blocked}`).",
+            )
+
+    tools.WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        proc = subprocess.run(
+            cmd,
+            shell=True,
+            cwd=str(tools.WORKSPACE_DIR),
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+            capture_output=True,
+            text=True,
+        )
+        return {
+            "exit_code": proc.returncode,
+            "stdout": proc.stdout,
+            "stderr": proc.stderr,
+        }
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        timeout_msg = "Error: Command timed out after 10 seconds."
+        combined_err = f"{timeout_msg}\n{err}".strip() if err else timeout_msg
+        return {
+            "exit_code": -1,
+            "stdout": out,
+            "stderr": combined_err,
+        }
 
 
 @app.post("/api/factory/start")
