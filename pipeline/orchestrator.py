@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from agents.base_agent import AgentRunResult
+from agents.base_agent import AgentRunResult, _unittest_passed
 from agents.roles import create_sdlc_agents
 import tools
 
@@ -258,13 +258,19 @@ def run_software_factory(
             stage_t0 = time.perf_counter()
             import tools as _tools
             test_files = list(_tools.WORKSPACE_DIR.glob("test_*.py"))
+            workspace_files = _list_generated_files()
+            files_listing = "\n".join(f"- {f}" for f in workspace_files) or "(none)"
+            code_snapshot = "\n\n".join(
+                f"--- {f.name} ---\n{f.read_text(encoding='utf-8', errors='replace')}"
+                for f in sorted(_tools.WORKSPACE_DIR.glob("*.py"))
+            )
             if test_files and (confirm_fn is None or confirm_fn("python -m unittest discover -v")):
                 if on_event:
                     on_event({"type": "tool_call", "stage_key": stage_key, "role": agent.role, "tool": "run_command", "args": {"command": "python -m unittest discover -v"}})
                 test_out = _tools.run_command("python -m unittest discover -v", auto_approve=True)
                 if on_event:
                     on_event({"type": "tool_result", "stage_key": stage_key, "role": agent.role, "tool": "run_command", "result": test_out})
-                if "exit code: 0" in test_out.lower() and "Ran 0 tests" not in test_out:
+                if _unittest_passed(test_out):
                     stage_elapsed = round(time.perf_counter() - stage_t0, 2)
                     res = AgentRunResult(
                         role=agent.role,
@@ -291,8 +297,21 @@ def run_software_factory(
                             "error": None,
                         })
                     continue
-                code_snapshot = "\n\n".join(f"--- {f.name} ---\n{f.read_text(encoding='utf-8', errors='replace')}" for f in sorted(_tools.WORKSPACE_DIR.glob("*.py")))
-                stage_prompt += f"\n\nInitial test run output:\n{test_out}\n\nCurrent workspace Python files:\n{code_snapshot}\n\nFix the failing assertions or source bugs directly with edit_file/write_file and re-run `python -m unittest discover -v`."
+                stage_prompt += (
+                    f"\n\nInitial test run output:\n{test_out}"
+                    f"\n\nCurrent workspace files:\n{files_listing}"
+                    f"\n\nCurrent workspace Python files:\n{code_snapshot}"
+                    "\n\nFix the failing assertions, missing/misnamed test_*.py files, or source bugs directly "
+                    "with edit_file/write_file and re-run `python -m unittest discover -v`."
+                )
+            elif not test_files:
+                stage_prompt += (
+                    "\n\nNo `test_*.py` file was found at workspace root."
+                    f"\n\nCurrent workspace files:\n{files_listing}"
+                    f"\n\nCurrent workspace Python files:\n{code_snapshot}"
+                    "\n\nCreate or rename tests into a `test_*.py` file subclassing `unittest.TestCase` "
+                    "with `def test_*` methods and run `python -m unittest discover -v`."
+                )
 
         if stage_key == "writer":
             writer_t0 = time.perf_counter()
@@ -337,8 +356,10 @@ def run_software_factory(
         if stage_key == "qa_debugger":
             if not res.success:
                 import tools as _tools
+                emit({"type": "tool_call", "stage_key": stage_key, "role": agent.role, "tool": "run_command", "args": {"command": "python -m unittest discover -v"}})
                 verify_out = _tools.run_command("python -m unittest discover -v", auto_approve=True)
-                if "exit code: 0" in verify_out.lower() and "ran 0 tests" not in verify_out.lower():
+                emit({"type": "tool_result", "stage_key": stage_key, "role": agent.role, "tool": "run_command", "result": verify_out})
+                if _unittest_passed(verify_out):
                     res.success = True
                     res.error = None
                     res.summary = f"Unit tests verified passing after QA edits.\n{verify_out}"

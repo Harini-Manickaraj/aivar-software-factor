@@ -43,6 +43,16 @@ class AgentRunResult:
     error: Optional[str] = None
 
 
+def _unittest_passed(output: str) -> bool:
+    """Return True only when unittest exited with 0 and actually executed at least one test."""
+    lower = output.lower()
+    return (
+        "exit code: 0" in lower
+        and "ran 0 tests" not in lower
+        and "no tests ran" not in lower
+    )
+
+
 def _truncate_output(text: str, max_chars: int = 3500) -> str:
     if len(text) <= max_chars:
         return text
@@ -236,8 +246,15 @@ class SpecializedAgent:
                     artifacts_touched.append(str(fn_args["file_path"]))
                     if self.role == "QA & Debugger" and str(fn_args["file_path"]).endswith(".py"):
                         auto_test = tools.run_command("python -m unittest discover -v", auto_approve=True)
-                        result_str += f"\n\n[Auto-Test Verification]\n{auto_test}"
-                        if "exit code: 0" in auto_test.lower() and "ran 0 tests" not in auto_test.lower():
+                        if _unittest_passed(auto_test):
+                            result_str += f"\n\n[Auto-Test Verification]\n{auto_test}"
+                            trimmed_obs = _truncate_output(result_str)
+                            emit({
+                                "type": "tool_result",
+                                "step": step,
+                                "tool": fn_name,
+                                "output": trimmed_obs[:500],
+                            })
                             return AgentRunResult(
                                 role=self.role,
                                 success=True,
@@ -245,14 +262,26 @@ class SpecializedAgent:
                                 steps_used=step,
                                 total_tokens=total_tokens,
                                 elapsed_sec=round(time.time() - start_time, 2),
-                                artifacts_touched=artifacts_touched,
+                                artifacts_touched=sorted(set(artifacts_touched)),
+                            )
+                        result_str += f"\n\n[Auto-Test Verification]\n{auto_test}"
+                        if "ran 0 tests" in auto_test.lower() or "no tests ran" in auto_test.lower():
+                            result_str += (
+                                "\n[AUTO-TEST] 0 tests discovered! Ensure tests are inside a file "
+                                "named test_*.py subclassing unittest.TestCase with def test_* methods."
                             )
                 if (
                     self.role == "QA & Debugger"
                     and fn_name == "run_command"
-                    and "exit code: 0" in result_str.lower()
-                    and "ran 0 tests" not in result_str.lower()
+                    and _unittest_passed(result_str)
                 ):
+                    trimmed_obs = _truncate_output(result_str)
+                    emit({
+                        "type": "tool_result",
+                        "step": step,
+                        "tool": fn_name,
+                        "output": trimmed_obs[:500],
+                    })
                     return AgentRunResult(
                         role=self.role,
                         success=True,
@@ -260,7 +289,7 @@ class SpecializedAgent:
                         steps_used=step,
                         total_tokens=total_tokens,
                         elapsed_sec=round(time.time() - start_time, 2),
-                        artifacts_touched=artifacts_touched,
+                        artifacts_touched=sorted(set(artifacts_touched)),
                     )
 
                 trimmed_obs = _truncate_output(result_str)
