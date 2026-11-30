@@ -50,7 +50,10 @@ def create_sdlc_agents() -> Dict[str, SpecializedAgent]:
             "(and `edit_file` for refinements).\n"
             "3. Follow PEP 8, include docstrings, handle all edge cases defined in requirements, "
             "and use only Python standard library modules unless explicitly requested.\n"
-            "4. Summarize all created files when complete."
+            "4. All test files (`test_*.py`) MUST use Python's standard library `unittest` "
+            "(`import unittest` and `class Test...(unittest.TestCase):` with `self.assertEqual` / `self.assertRaises`). "
+            "NEVER write bare `pytest` functions or `assert` statements.\n"
+            "5. Summarize all created files when complete."
         ),
     )
 

@@ -29,7 +29,32 @@ class FactoryPipelineResult:
     failed_stage: Optional[str] = None
 
 
-def _build_stage_prompt(stage_key: str, user_request: str, previous_summaries: Dict[str, str]) -> str:
+def _collect_iterate_context() -> str:
+    """Gather existing .factory/ specs and workspace .py/.html files for iterative edits."""
+    ws = tools.WORKSPACE_DIR
+    sections: List[str] = []
+
+    for rel_path in (".factory/01_requirements.md", ".factory/02_architecture.md"):
+        fpath = ws / rel_path
+        if fpath.exists() and fpath.is_file():
+            sections.append(f"--- {rel_path} ---\n{fpath.read_text(encoding='utf-8', errors='replace')}")
+
+    for pattern in ("*.py", "*.html"):
+        for fpath in sorted(ws.rglob(pattern)):
+            if not fpath.is_file() or ".git" in fpath.parts or "__pycache__" in fpath.parts:
+                continue
+            rel = fpath.relative_to(ws).as_posix()
+            sections.append(f"--- {rel} ---\n{fpath.read_text(encoding='utf-8', errors='replace')}")
+
+    return "\n\n".join(sections)
+
+
+def _build_stage_prompt(
+    stage_key: str,
+    user_request: str,
+    previous_summaries: Dict[str, str],
+    iterate: bool = False,
+) -> str:
     if stage_key == "analyst":
         return (
             f"User Project Request:\n{user_request}\n\n"
@@ -43,23 +68,34 @@ def _build_stage_prompt(stage_key: str, user_request: str, previous_summaries: D
             "filenames, function/class signatures, and error-handling rules."
         )
     if stage_key == "developer":
+        if iterate:
+            context = _collect_iterate_context()
+            return (
+                f"Follow-up Modification Request:\n{user_request}\n\n"
+                "You are modifying/extending an existing project inside `workspace/`.\n"
+                "Review the existing specs and current project files below, then use `edit_file` / `write_file` "
+                "to apply the requested changes cleanly and update `test_*.py` (`unittest`) to verify new/changed behavior.\n\n"
+                f"Existing Specs & Workspace Files:\n{context}"
+            )
         return (
             f"Original Project Request:\n{user_request}\n\n"
             "Read `.factory/01_requirements.md` and `.factory/02_architecture.md`, then implement all "
             "required Python modules cleanly in `workspace/`."
         )
     if stage_key == "qa_debugger":
+        label = "Follow-up Modification Request" if iterate else "Original Project Request"
         return (
-            f"Original Project Request:\n{user_request}\n\n"
+            f"{label}:\n{user_request}\n\n"
             "Read `.factory/01_requirements.md`, `.factory/02_architecture.md`, and all generated source files. "
-            "Write unit tests (`test_*.py`), run `python -m unittest discover -v` via `run_command`, "
+            "Write/update unit tests (`test_*.py`), run `python -m unittest discover -v` via `run_command`, "
             "and fix any bugs until every test passes."
         )
     if stage_key == "writer":
+        label = "Follow-up Modification Request" if iterate else "Original Project Request"
         return (
-            f"Original Project Request:\n{user_request}\n\n"
+            f"{label}:\n{user_request}\n\n"
             f"QA Verification Summary:\n{previous_summaries.get('qa_debugger', '')}\n\n"
-            "Inspect all generated files and write a clear, accurate `README.md` inside `workspace/`."
+            "Inspect all generated files and write/update a clear, accurate `README.md` inside `workspace/`."
         )
     raise ValueError(f"Unknown stage: {stage_key}")
 
@@ -69,12 +105,14 @@ def run_software_factory(
     on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     confirm_fn: Optional[Callable[[str], bool]] = None,
     auto_approve_tests: bool = False,
+    iterate: bool = False,
 ) -> FactoryPipelineResult:
     """Execute the 5-stage multi-agent SDLC pipeline inside workspace/."""
     agents = create_sdlc_agents()
     pipeline_start = time.time()
     stage_results: List[AgentRunResult] = []
     summaries: Dict[str, str] = {}
+    is_iterate = iterate and (tools.WORKSPACE_DIR / ".factory" / "01_requirements.md").exists()
 
     def emit(payload: Dict[str, Any]) -> None:
         if on_event:
@@ -83,7 +121,12 @@ def run_software_factory(
     if auto_approve_tests and confirm_fn is None:
         confirm_fn = lambda _cmd: True
 
-    emit({"type": "pipeline_start", "request": user_request, "total_stages": len(STAGE_ORDER)})
+    emit({
+        "type": "pipeline_start",
+        "request": user_request,
+        "total_stages": len(STAGE_ORDER),
+        "iterate": is_iterate,
+    })
 
     for idx, (stage_key, stage_title) in enumerate(STAGE_ORDER, start=1):
         emit({
@@ -93,9 +136,39 @@ def run_software_factory(
             "stage_title": stage_title,
         })
 
-        stage_prompt = _build_stage_prompt(stage_key, user_request, summaries)
         agent = agents[stage_key]
+        if is_iterate and stage_key in ("analyst", "architect"):
+            spec_path = ".factory/01_requirements.md" if stage_key == "analyst" else ".factory/02_architecture.md"
+            spec_file = tools.WORKSPACE_DIR / spec_path
+            if spec_file.exists():
+                summaries[stage_key] = spec_file.read_text(encoding="utf-8", errors="replace")
+            res = AgentRunResult(
+                role=agent.role,
+                success=True,
+                summary="Reused Existing Spec",
+                steps_used=0,
+                total_tokens=0,
+                elapsed_sec=0.0,
+            )
+            stage_results.append(res)
+            emit({
+                "type": "stage_end",
+                "stage_index": idx,
+                "stage_key": stage_key,
+                "stage_title": stage_title,
+                "success": True,
+                "skipped": True,
+                "steps_used": 0,
+                "total_tokens": 0,
+                "elapsed_sec": 0.0,
+                "artifacts_touched": [],
+                "summary": res.summary,
+            })
+            continue
+
+        stage_prompt = _build_stage_prompt(stage_key, user_request, summaries, iterate=is_iterate)
         if stage_key == "qa_debugger":
+            stage_t0 = time.perf_counter()
             import tools as _tools
             test_files = list(_tools.WORKSPACE_DIR.glob("test_*.py"))
             if test_files and (confirm_fn is None or confirm_fn("python -m unittest discover -v")):
@@ -105,8 +178,7 @@ def run_software_factory(
                 if on_event:
                     on_event({"type": "tool_result", "stage_key": stage_key, "role": agent.role, "tool": "run_command", "result": test_out})
                 if "exit code: 0" in test_out.lower() and "Ran 0 tests" not in test_out:
-                    stage_elapsed = round(time.time() - stage_t0, 2)
-                    from agents.base_agent import AgentRunResult
+                    stage_elapsed = round(time.perf_counter() - stage_t0, 2)
                     res = AgentRunResult(
                         role=agent.role,
                         success=True,
@@ -116,6 +188,7 @@ def run_software_factory(
                         elapsed_sec=stage_elapsed,
                     )
                     stage_results.append(res)
+                    summaries[stage_key] = res.summary
                     if on_event:
                         on_event({
                             "type": "stage_end",
@@ -139,13 +212,15 @@ def run_software_factory(
             on_event=on_event,
             confirm_fn=confirm_fn,
         )
-        if stage_key == "qa_debugger" and not res.success:
-            import tools as _tools
-            verify_out = _tools.run_command("python -m unittest discover -v", auto_approve=True)
-            if "exit code: 0" in verify_out.lower() and "ran 0 tests" not in verify_out.lower():
-                res.success = True
-                res.error = None
-                res.summary = f"Unit tests verified passing after QA edits.\n{verify_out}" 
+        if stage_key == "qa_debugger":
+            if not res.success:
+                import tools as _tools
+                verify_out = _tools.run_command("python -m unittest discover -v", auto_approve=True)
+                if "exit code: 0" in verify_out.lower() and "ran 0 tests" not in verify_out.lower():
+                    res.success = True
+                    res.error = None
+                    res.summary = f"Unit tests verified passing after QA edits.\n{verify_out}"
+            res.elapsed_sec = round(time.perf_counter() - stage_t0, 2)
         stage_results.append(res)
         summaries[stage_key] = res.summary
 

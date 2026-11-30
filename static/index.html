@@ -137,6 +137,16 @@
     .stage-pill.fail .stage-meta {
       color: #B91C1C;
     }
+    .stage-pill.skipped {
+      background: #F1F5F9;
+      border-color: var(--border);
+    }
+    .stage-pill.skipped .stage-title {
+      color: var(--text);
+    }
+    .stage-pill.skipped .stage-meta {
+      color: var(--muted);
+    }
     .stage-title {
       font-weight: 700;
       color: var(--navy);
@@ -369,6 +379,33 @@
       display: flex;
       gap: 6px;
     }
+    .stdin-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .stdin-label {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    textarea#stdinInput {
+      height: 46px;
+      background: var(--surface-soft);
+      color: var(--navy);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.35;
+      resize: vertical;
+    }
+    .action-buttons {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
     .runner-cmd-row input[type="text"] {
       flex: 1;
       background: var(--surface-soft);
@@ -438,7 +475,10 @@
       <textarea id="promptInput" placeholder="Describe the software project for the 5-agent SDLC factory to specify, architect, build, test, and document..."></textarea>
       <div class="controls">
         <label class="checkbox-label"><input type="checkbox" id="autoApprove" checked /> Auto-approve QA test runs</label>
-        <button id="runBtn" class="primary" onclick="startFactory()">Run 5-Stage Factory</button>
+        <div class="action-buttons">
+          <button id="iterateBtn" onclick="startFactory(true)">Iterate / Modify Existing</button>
+          <button id="runBtn" class="primary" onclick="startFactory(false)">Run 5-Stage Factory</button>
+        </div>
       </div>
       <div class="section-label">Live Pipeline Activity</div>
       <div id="feed" class="feed"></div>
@@ -462,6 +502,10 @@
             </div>
           </div>
           <span id="cmdStatus" class="runner-status">Idle</span>
+        </div>
+        <div class="stdin-group">
+          <label class="stdin-label" for="stdinInput">Program Input (stdin)</label>
+          <textarea id="stdinInput" placeholder="Optional stdin lines for CLI apps (e.g., 10&#10;*&#10;5&#10;q)"></textarea>
         </div>
         <div class="runner-cmd-row">
           <input id="cmdInput" type="text" placeholder="Enter command to run in workspace/ (e.g., python main.py)" onkeydown="if (event.key === 'Enter') runWorkspaceCommand()" />
@@ -570,6 +614,7 @@
 
     async function runWorkspaceCommand(presetCmd = null) {
       const input = document.getElementById('cmdInput');
+      const stdinEl = document.getElementById('stdinInput');
       const outEl = document.getElementById('cmdOutput');
       const statusEl = document.getElementById('cmdStatus');
       const runBtn = document.getElementById('cmdRunBtn');
@@ -591,7 +636,7 @@
         const res = await fetch('/api/workspace/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ command })
+          body: JSON.stringify({ command, stdin_input: stdinEl ? stdinEl.value : '' })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -627,9 +672,21 @@
 
     async function runDetectedApp() {
       await refreshWorkspace();
-      const nonTestPy = workspaceFiles.filter(
-        f => f.endsWith('.py') && !f.startsWith('.factory/') && !f.split('/').pop().startsWith('test_')
-      );
+      if (workspaceFiles.includes('index.html')) {
+        previewIndexHtml();
+        const statusEl = document.getElementById('cmdStatus');
+        statusEl.textContent = 'Opened Web Preview';
+        statusEl.className = 'runner-status ok';
+        document.getElementById('cmdOutput').textContent =
+          'Detected workspace/index.html — opened /workspace-preview/index.html in a new browser tab.';
+        return;
+      }
+
+      const nonTestPy = workspaceFiles.filter(f => {
+        if (!f.endsWith('.py') || f.startsWith('.factory/')) return false;
+        const base = f.split('/').pop();
+        return !base.startsWith('test_') && base !== '__init__.py';
+      });
       let target = null;
       if (activeFile && nonTestPy.includes(activeFile)) {
         target = activeFile;
@@ -643,10 +700,10 @@
 
       if (!target) {
         const statusEl = document.getElementById('cmdStatus');
-        statusEl.textContent = 'No Python app found';
+        statusEl.textContent = 'No runnable app found';
         statusEl.className = 'runner-status fail';
         document.getElementById('cmdOutput').textContent =
-          'No runnable Python file found in workspace/. Generate a project or enter a custom command.';
+          'No index.html or runnable Python file found in workspace/. Generate a project or enter a custom command.';
         return;
       }
       await runWorkspaceCommand(`python ${target}`);
@@ -656,26 +713,29 @@
       window.open('/workspace-preview/index.html', '_blank', 'noopener');
     }
 
-    async function startFactory() {
+    async function startFactory(iterate = false) {
       const prompt = document.getElementById('promptInput').value.trim();
       if (!prompt) return;
       const autoApprove = document.getElementById('autoApprove').checked;
       const runBtn = document.getElementById('runBtn');
+      const iterateBtn = document.getElementById('iterateBtn');
       runBtn.disabled = true;
+      iterateBtn.disabled = true;
       document.getElementById('feed').innerHTML = '';
       resetStagePills();
-      setStatus('Running Pipeline...', 'running');
+      setStatus(iterate ? 'Iterating Pipeline...' : 'Running Pipeline...', 'running');
 
       const res = await fetch('/api/factory/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, auto_approve_tests: autoApprove })
+        body: JSON.stringify({ prompt, auto_approve_tests: autoApprove, iterate })
       });
       if (!res.ok) {
         const err = await res.json();
         addEventCard('<strong>Error:</strong> ' + (err.detail || 'Failed to start'), 'err');
         setStatus('Error', 'error');
         runBtn.disabled = false;
+        iterateBtn.disabled = false;
         return;
       }
 
@@ -707,14 +767,24 @@
           );
         } else if (data.type === 'stage_end') {
           const pill = document.getElementById('pill-' + data.stage_key);
-          if (pill) {
-            pill.className = 'stage-pill ' + (data.success ? 'pass' : 'fail');
-            pill.querySelector('.stage-meta').textContent = `${data.steps_used} steps &bull; ${data.elapsed_sec}s`;
+          if (data.skipped) {
+            if (pill) {
+              pill.className = 'stage-pill skipped';
+              pill.querySelector('.stage-meta').textContent = data.summary || 'Reused Existing Spec';
+            }
+            addEventCard(
+              `<strong>${data.stage_title}:</strong> SKIPPED (${data.summary || 'Reused Existing Spec'})`
+            );
+          } else {
+            if (pill) {
+              pill.className = 'stage-pill ' + (data.success ? 'pass' : 'fail');
+              pill.querySelector('.stage-meta').textContent = `${data.steps_used} steps • ${data.elapsed_sec}s`;
+            }
+            addEventCard(
+              `<strong>${data.stage_title}:</strong> ${data.success ? 'PASSED' : 'FAILED'} (${data.steps_used} steps, ${data.total_tokens} tokens, ${data.elapsed_sec}s)`,
+              data.success ? 'pass' : 'err'
+            );
           }
-          addEventCard(
-            `<strong>${data.stage_title}:</strong> ${data.success ? 'PASSED' : 'FAILED'} (${data.steps_used} steps, ${data.total_tokens} tokens, ${data.elapsed_sec}s)`,
-            data.success ? 'pass' : 'err'
-          );
           await refreshWorkspace();
         } else if (data.type === 'pipeline_done') {
           setStatus('Factory Succeeded', 'done');
@@ -726,6 +796,7 @@
         } else if (data.type === 'stream_close') {
           es.close();
           runBtn.disabled = false;
+          iterateBtn.disabled = false;
         }
       };
     }

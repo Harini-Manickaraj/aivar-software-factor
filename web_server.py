@@ -38,6 +38,7 @@ SESSIONS: Dict[str, Dict[str, Any]] = {}
 class FactoryRunRequest(BaseModel):
     prompt: str
     auto_approve_tests: bool = True
+    iterate: bool = False
 
 
 class ApprovalDecision(BaseModel):
@@ -46,6 +47,7 @@ class ApprovalDecision(BaseModel):
 
 class WorkspaceRunRequest(BaseModel):
     command: str
+    stdin_input: str = ""
 
 
 def _list_workspace_files() -> List[str]:
@@ -139,7 +141,7 @@ def run_workspace_command(req: WorkspaceRunRequest) -> Dict[str, Any]:
             cmd,
             shell=True,
             cwd=str(tools.WORKSPACE_DIR),
-            stdin=subprocess.DEVNULL,
+            input=req.stdin_input,
             timeout=10,
             capture_output=True,
             text=True,
@@ -168,7 +170,8 @@ async def start_factory(req: FactoryRunRequest) -> Dict[str, Any]:
     if not os.getenv("GEMINI_API_KEY", "").strip():
         raise HTTPException(status_code=400, detail="GEMINI_API_KEY is missing in .env")
 
-    reset_workspace()
+    if not req.iterate:
+        reset_workspace()
     session_id = str(uuid.uuid4())
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
@@ -202,6 +205,7 @@ async def start_factory(req: FactoryRunRequest) -> Dict[str, Any]:
                 on_event=push_event,
                 confirm_fn=confirm_fn,
                 auto_approve_tests=req.auto_approve_tests,
+                iterate=req.iterate,
             )
         except Exception as exc:
             push_event({"type": "pipeline_error", "failed_stage": "Runtime", "error": str(exc)})
