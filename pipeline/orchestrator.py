@@ -29,6 +29,85 @@ class FactoryPipelineResult:
     failed_stage: Optional[str] = None
 
 
+def _read_workspace_text(rel_path: str) -> str:
+    """Safely read a UTF-8 file inside WORKSPACE_DIR if it exists."""
+    fpath = tools.WORKSPACE_DIR / rel_path
+    if fpath.exists() and fpath.is_file():
+        return fpath.read_text(encoding="utf-8", errors="replace").strip()
+    return ""
+
+
+def _list_generated_files() -> List[str]:
+    """List generated project files in WORKSPACE_DIR excluding metadata dirs."""
+    ws = tools.WORKSPACE_DIR
+    if not ws.exists():
+        return []
+    files: List[str] = []
+    for fpath in sorted(ws.rglob("*")):
+        if not fpath.is_file():
+            continue
+        if any(part in {".git", "__pycache__", ".factory"} for part in fpath.parts):
+            continue
+        files.append(fpath.relative_to(ws).as_posix())
+    return files
+
+
+def _build_fallback_readme(user_request: str, qa_summary: str) -> str:
+    """Deterministically synthesize workspace/README.md when LLM inference is unavailable."""
+    req_md = _read_workspace_text(".factory/01_requirements.md")
+    arch_md = _read_workspace_text(".factory/02_architecture.md")
+    files = [f for f in _list_generated_files() if f != "README.md"]
+
+    py_entrypoints = [
+        f for f in files
+        if f.endswith(".py") and not _is_test_or_init_py(f)
+    ]
+    has_html = "index.html" in files
+
+    lines = [
+        "# Project Documentation",
+        "",
+        "## Overview",
+        user_request.strip(),
+        "",
+        "## Project Files",
+    ]
+    if files:
+        lines.extend(f"- `{f}`" for f in files)
+    else:
+        lines.append("- No generated source files found.")
+
+    lines.extend(["", "## Usage"])
+    if has_html:
+        lines.append("- Open `index.html` in a browser (or use **Preview index.html** / `/workspace-preview/index.html`).")
+    if py_entrypoints:
+        lines.append(f"- Run the main Python module: `python {py_entrypoints[0]}`")
+    if not has_html and not py_entrypoints:
+        lines.append("- Inspect the workspace files listed above to run or import the project modules.")
+
+    lines.extend([
+        "",
+        "## Running Tests",
+        "```bash",
+        "python -m unittest discover -v",
+        "```",
+    ])
+
+    if qa_summary.strip():
+        lines.extend(["", "## QA Verification", qa_summary.strip()])
+    if req_md:
+        lines.extend(["", "## Requirements Summary", req_md])
+    if arch_md:
+        lines.extend(["", "## Architecture Summary", arch_md])
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _is_test_or_init_py(rel_path: str) -> bool:
+    name = rel_path.rsplit("/", 1)[-1]
+    return name.startswith("test_") or name == "__init__.py"
+
+
 def _collect_iterate_context() -> str:
     """Gather existing .factory/ specs and workspace .py/.html files for iterative edits."""
     ws = tools.WORKSPACE_DIR
@@ -92,10 +171,18 @@ def _build_stage_prompt(
         )
     if stage_key == "writer":
         label = "Follow-up Modification Request" if iterate else "Original Project Request"
+        req_md = _read_workspace_text(".factory/01_requirements.md")
+        arch_md = _read_workspace_text(".factory/02_architecture.md")
+        gen_files = _list_generated_files()
+        files_listing = "\n".join(f"- {f}" for f in gen_files) if gen_files else "(none)"
         return (
             f"{label}:\n{user_request}\n\n"
             f"QA Verification Summary:\n{previous_summaries.get('qa_debugger', '')}\n\n"
-            "Inspect all generated files and write/update a clear, accurate `README.md` inside `workspace/`."
+            f"Generated Workspace Files:\n{files_listing}\n\n"
+            f"--- .factory/01_requirements.md ---\n{req_md or '(missing)'}\n\n"
+            f"--- .factory/02_architecture.md ---\n{arch_md or '(missing)'}\n\n"
+            "Write/update a clear, accurate `README.md` at workspace root (`file_path='README.md'`) "
+            "immediately using `write_file`."
         )
     raise ValueError(f"Unknown stage: {stage_key}")
 
@@ -207,11 +294,46 @@ def run_software_factory(
                 code_snapshot = "\n\n".join(f"--- {f.name} ---\n{f.read_text(encoding='utf-8', errors='replace')}" for f in sorted(_tools.WORKSPACE_DIR.glob("*.py")))
                 stage_prompt += f"\n\nInitial test run output:\n{test_out}\n\nCurrent workspace Python files:\n{code_snapshot}\n\nFix the failing assertions or source bugs directly with edit_file/write_file and re-run `python -m unittest discover -v`."
 
-        res = agent.run(
-            task_prompt=stage_prompt,
-            on_event=on_event,
-            confirm_fn=confirm_fn,
-        )
+        if stage_key == "writer":
+            writer_t0 = time.perf_counter()
+            try:
+                res = agent.run(
+                    task_prompt=stage_prompt,
+                    on_event=on_event,
+                    confirm_fn=confirm_fn,
+                )
+            except Exception as exc:
+                res = AgentRunResult(
+                    role=agent.role,
+                    success=False,
+                    summary=f"{agent.role} failed: {exc}",
+                    error=str(exc),
+                )
+            if not res.success:
+                readme_text = _build_fallback_readme(user_request, summaries.get("qa_debugger", ""))
+                write_res = tools.write_file("README.md", readme_text)
+                emit({
+                    "type": "tool_result",
+                    "stage_key": stage_key,
+                    "role": agent.role,
+                    "tool": "write_file",
+                    "output": write_res,
+                })
+                res = AgentRunResult(
+                    role=agent.role,
+                    success=True,
+                    summary="Generated README.md (offline fallback)",
+                    steps_used=res.steps_used or 1,
+                    total_tokens=res.total_tokens,
+                    elapsed_sec=round(time.perf_counter() - writer_t0, 2),
+                    artifacts_touched=["README.md"],
+                )
+        else:
+            res = agent.run(
+                task_prompt=stage_prompt,
+                on_event=on_event,
+                confirm_fn=confirm_fn,
+            )
         if stage_key == "qa_debugger":
             if not res.success:
                 import tools as _tools

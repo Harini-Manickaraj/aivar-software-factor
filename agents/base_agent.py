@@ -99,8 +99,9 @@ class SpecializedAgent:
         tool_config: List[types.Tool],
     ) -> types.GenerateContentResponse:
         last_err: Optional[Exception] = None
+        max_attempts = 2
         for model_name in MODEL_CHAIN:
-            for attempt in range(3):
+            for attempt in range(max_attempts):
                 try:
                     return client.models.generate_content(
                         model=model_name,
@@ -117,11 +118,13 @@ class SpecializedAgent:
                 except Exception as exc:
                     last_err = exc
                     msg = str(exc)
-                    if "404" in msg:
+                    if "404" in msg or "not found" in msg.lower():
                         break
                     if any(code in msg for code in ("429", "500", "502", "503", "504")):
-                        time.sleep(1.5 * (attempt + 1))
-                        continue
+                        if attempt < max_attempts - 1:
+                            time.sleep(min(2.0, 1.0 * (attempt + 1)))
+                            continue
+                        break
                     raise
         raise RuntimeError(f"[{self.role}] All models failed: {last_err}")
 
@@ -140,7 +143,7 @@ class SpecializedAgent:
                 error="Missing GEMINI_API_KEY in .env",
             )
 
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=90000, retry_options=types.HttpRetryOptions(attempts=1)))
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30000, retry_options=types.HttpRetryOptions(attempts=1)))
         tool_decls = self._build_tool_declarations(client)
         contents: List[types.Content] = [
             types.Content(role="user", parts=[types.Part.from_text(text=task_prompt)])
