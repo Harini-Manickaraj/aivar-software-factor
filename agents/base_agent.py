@@ -238,7 +238,13 @@ class SpecializedAgent:
                             else:
                                 result_str = tools.run_command(cmd, auto_approve=True)
                         else:
-                            result_str = str(TOOL_REGISTRY[fn_name](**fn_args))
+                            tools.set_current_role(self.role)
+                            try:
+                                result_str = str(TOOL_REGISTRY[fn_name](**fn_args))
+                            finally:
+                                tools.set_current_role(None)
+                    except PermissionError as exc:
+                        result_str = str(exc)
                     except Exception as exc:
                         result_str = f"Tool execution error in {fn_name}: {exc}"
 

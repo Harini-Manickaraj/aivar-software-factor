@@ -1,4 +1,4 @@
-﻿# Technical Project Report: AIVAR Agentic Software Factory
+# Technical Project Report: AIVAR Agentic Software Factory
 
 **Project:** Project 2 — Agentic Software Factory (Multi-Agent SDLC Ecosystem)  
 **Repository:** [Harini-Manickaraj/aivar-software-factor](https://github.com/Harini-Manickaraj/aivar-software-factor)  
