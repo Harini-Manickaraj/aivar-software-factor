@@ -828,6 +828,108 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         restored = (tools.WORKSPACE_DIR / "test_calc.py").read_text(encoding="utf-8")
         self.assertIn("self.assertEqual(add(2, 3), 5)", restored)
 
+    # -------------------------------------------------------------------------
+    # Security hardening tests: Origin/Host guard, preview ordering & CSP, .env, SESSIONS bound
+    # -------------------------------------------------------------------------
+
+    def test_api_rejects_cross_origin_and_invalid_host_including_text_plain(self):
+        """HTTP /api/* middleware must reject cross-origin requests (even text/plain) and invalid Hosts with 403."""
+        client = TestClient(web_server.app)
+
+        get_evil = client.get("/api/health", headers={"Origin": "https://evil.com"})
+        self.assertEqual(get_evil.status_code, 403)
+
+        post_text_plain = client.post(
+            "/api/workspace/run",
+            content='{"command":"echo hi","confirm_execution":true}',
+            headers={"Origin": "https://evil.com", "Content-Type": "text/plain"},
+        )
+        self.assertEqual(post_text_plain.status_code, 403)
+
+        bad_host = client.get("/api/health", headers={"Host": "evil.com"})
+        self.assertEqual(bad_host.status_code, 403)
+
+        allowed_origin = client.get("/api/health", headers={"Origin": "http://127.0.0.1:8000"})
+        self.assertEqual(allowed_origin.status_code, 200)
+
+    def test_workspace_preview_blocks_traversal_and_env_before_existence_checks(self):
+        """GET /workspace-preview/* must return 403 for traversal/.env/.factory before checking .exists()."""
+        import asyncio
+
+        client = TestClient(web_server.app)
+
+        encoded_traversal = client.get("/workspace-preview/%2e%2e/%2e%2e/.env")
+        self.assertEqual(encoded_traversal.status_code, 403)
+
+        nonexistent_traversal = client.get("/workspace-preview/%2e%2e/%2e%2e/definitely_nonexistent_secret.txt")
+        self.assertEqual(nonexistent_traversal.status_code, 403)
+
+        direct_env = client.get("/workspace-preview/.env")
+        self.assertEqual(direct_env.status_code, 403)
+
+        factory_preview = client.get("/workspace-preview/.factory/01_requirements.md")
+        self.assertEqual(factory_preview.status_code, 403)
+
+        # Also test literal ../../.env directly against the route handler (bypassing httpx URL normalization)
+        raw_resp = asyncio.run(web_server.workspace_preview("../../.env"))
+        self.assertEqual(raw_resp.status_code, 403)
+
+        # Legitimate missing file inside workspace still returns 404
+        missing = client.get("/workspace-preview/nonexistent_page.html")
+        self.assertEqual(missing.status_code, 404)
+
+    def test_workspace_preview_csp_sets_connect_src_none(self):
+        """GET /workspace-preview/ must set strict sandbox CSP including connect-src 'none'."""
+        (tools.WORKSPACE_DIR / "index.html").write_text("<html><body>Preview</body></html>", encoding="utf-8")
+        client = TestClient(web_server.app)
+
+        res_root = client.get("/workspace-preview/")
+        self.assertEqual(res_root.status_code, 200)
+        csp_root = res_root.headers.get("content-security-policy", "")
+        self.assertIn("sandbox allow-scripts", csp_root)
+        self.assertIn("default-src 'none'", csp_root)
+        self.assertIn("connect-src 'none'", csp_root)
+
+        res_file = client.get("/workspace-preview/index.html")
+        self.assertEqual(res_file.status_code, 200)
+        self.assertIn("connect-src 'none'", res_file.headers.get("content-security-policy", ""))
+
+    def test_safe_path_and_tools_block_env_files(self):
+        """_safe_path, read_file, write_file, and edit_file must block .env and .env.* files."""
+        for blocked in (".env", ".env.local", "nested/.env.production"):
+            with self.assertRaises(ValueError):
+                tools._safe_path(blocked)
+
+        self.assertIn("Access denied", tools.read_file(".env"))
+        self.assertIn("Access denied", tools.write_file(".env", "GEMINI_API_KEY=leak"))
+        self.assertIn("Access denied", tools.edit_file(".env.local", "a", "b"))
+
+        custom_env = tools.BASE_DIR / "custom_test.env"
+        with patch.dict("os.environ", {"AIVAR_ENV_FILE": str(custom_env)}):
+            self.assertEqual(tools.resolve_env_file(), custom_env.resolve())
+
+    def test_sessions_bounded_eviction_keeps_recent_20_completed(self):
+        """_prune_completed_sessions must evict oldest completed runs beyond 20 while preserving active ones."""
+        original = dict(web_server.SESSIONS)
+        web_server.SESSIONS.clear()
+        try:
+            for i in range(25):
+                web_server.SESSIONS[f"done-{i}"] = {"done": True}
+            web_server.SESSIONS["active-1"] = {"done": False}
+
+            web_server._prune_completed_sessions()
+
+            self.assertIn("active-1", web_server.SESSIONS)
+            for i in range(5):
+                self.assertNotIn(f"done-{i}", web_server.SESSIONS)
+            for i in range(5, 25):
+                self.assertIn(f"done-{i}", web_server.SESSIONS)
+            completed_remaining = [k for k, v in web_server.SESSIONS.items() if v.get("done")]
+            self.assertEqual(len(completed_remaining), 20)
+        finally:
+            web_server.SESSIONS.clear()
+            web_server.SESSIONS.update(original)
+
 
 if __name__ == "__main__":
     unittest.main()

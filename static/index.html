@@ -335,59 +335,221 @@
       padding: 10px;
       border-radius: 8px;
     }
-    .tabs-bar {
+    .ide-workbench {
+      flex: 1;
+      min-height: 220px;
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
     }
-    .tabs {
+    .file-explorer {
+      width: 205px;
+      min-width: 180px;
+      flex-shrink: 0;
+      background: var(--surface-soft);
+      border-right: 1px solid var(--border);
       display: flex;
-      gap: 6px;
-      overflow-x: auto;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .file-explorer.collapsed {
+      display: none;
+    }
+    .explorer-header {
+      display: flex;
       align-items: center;
-      padding-bottom: 2px;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      background: #F1F5F9;
+    }
+    .explorer-title {
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .explorer-close-btn {
+      display: none;
+      padding: 2px 6px;
+      font-size: 0.72rem;
+      line-height: 1.1;
+    }
+    .file-tree {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .tree-empty {
+      padding: 10px 8px;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    .tree-folder-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 6px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--navy);
+      font-size: 0.76rem;
+      font-weight: 600;
+      text-align: left;
+    }
+    .tree-folder-btn:hover {
+      background: #E2E8F0;
+      border-color: transparent;
+    }
+    .tree-chevron {
+      width: 10px;
+      font-size: 0.65rem;
+      color: var(--muted);
+      text-align: center;
+      flex-shrink: 0;
+    }
+    .tree-ro-pill {
+      margin-left: auto;
+      font-size: 0.64rem;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 999px;
+      background: #E2E8F0;
+      color: #475569;
+      flex-shrink: 0;
+    }
+    .tree-children {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .tree-children[hidden] {
+      display: none;
+    }
+    .tree-file-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text);
+      font-size: 0.77rem;
+      font-weight: 500;
+      text-align: left;
+      min-width: 0;
+    }
+    .tree-file-btn:hover {
+      background: var(--navy-soft);
+      color: var(--navy-accent);
+      border-color: transparent;
+    }
+    .tree-file-btn.active {
+      background: var(--navy-accent);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+    .tree-file-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       flex: 1;
       min-width: 0;
     }
-    .tab {
-      padding: 5px 10px;
-      border-radius: 6px;
-      background: var(--surface);
-      color: var(--text);
-      border: 1px solid var(--border);
-      font-size: 0.78rem;
-      font-weight: 500;
-      cursor: pointer;
-      white-space: nowrap;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
+    .file-icon {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.62rem;
+      font-weight: 700;
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: #E2E8F0;
+      color: #334155;
+      flex-shrink: 0;
+      text-transform: uppercase;
     }
-    .tab:hover {
-      border-color: var(--navy-accent);
-      background: var(--navy-soft);
-    }
-    .tab.active {
-      background: var(--navy-accent);
-      border-color: var(--navy-accent);
+    .file-icon.py { background: #DBEAFE; color: #1E40AF; }
+    .file-icon.test { background: #D1FAE5; color: #065F46; }
+    .file-icon.md { background: #EDE9FE; color: #5B21B6; }
+    .file-icon.html { background: #FFEDD5; color: #9A3412; }
+    .file-icon.js { background: #FEF3C7; color: #92400E; }
+    .file-icon.json { background: #E0F2FE; color: #075985; }
+    .file-icon.spec { background: #F1F5F9; color: #475569; }
+    .tree-file-btn.active .file-icon {
+      background: rgba(255, 255, 255, 0.22);
       color: #FFFFFF;
-      font-weight: 600;
     }
     .dirty-dot {
       color: var(--amber);
       font-size: 0.72rem;
       line-height: 1;
+      flex-shrink: 0;
     }
-    .tab.active .dirty-dot {
+    .tree-file-btn.active .dirty-dot {
       color: #FCD34D;
+    }
+    .editor-pane {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--surface);
+    }
+    .editor-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-soft);
+      flex-wrap: wrap;
+    }
+    .editor-breadcrumb-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .explorer-toggle-btn {
+      padding: 3px 8px;
+      font-size: 0.74rem;
+      flex-shrink: 0;
+    }
+    .editor-breadcrumb {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.76rem;
+      color: var(--navy);
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .editor-breadcrumb .crumb-muted {
+      color: var(--muted);
+      font-weight: 500;
     }
     .editor-actions {
       display: flex;
       align-items: center;
       gap: 6px;
       flex-shrink: 0;
+    }
+    .diff-toggle-btn.active {
+      background: var(--navy-accent);
+      border-color: var(--navy-accent);
+      color: #FFFFFF;
     }
     .spec-badge {
       padding: 3px 8px;
@@ -422,8 +584,8 @@
       overflow: auto;
       background: var(--surface);
       color: var(--navy);
-      border: 1px solid var(--border);
-      border-radius: 8px;
+      border: none;
+      border-radius: 0;
       padding: 12px 14px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 0.8rem;
@@ -431,6 +593,10 @@
       tab-size: 4;
       white-space: pre;
       resize: none;
+    }
+    textarea#viewer:focus {
+      outline: none;
+      box-shadow: none;
     }
     textarea#viewer[readonly] {
       background: var(--surface-soft);
@@ -591,6 +757,20 @@
       .pipeline-bar {
         grid-template-columns: repeat(2, 1fr);
       }
+      .ide-workbench {
+        flex-direction: column;
+        min-height: 320px;
+      }
+      .file-explorer {
+        width: 100%;
+        min-width: 0;
+        max-height: 165px;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .explorer-close-btn {
+        display: inline-flex;
+      }
     }
   </style>
 </head>
@@ -643,16 +823,32 @@
     </section>
 
     <section class="right">
-      <div class="tabs-bar">
-        <div id="tabs" class="tabs"></div>
-        <div class="editor-actions">
-          <span id="specReadOnlyBadge" class="spec-badge" hidden>Spec (Read-Only)</span>
-          <span id="saveStatus" class="save-status"></span>
-          <button type="button" id="saveFileBtn" onclick="saveActiveFile()" disabled>Save File</button>
-          <button type="button" onclick="showDiff()">View Last Diff</button>
+      <div class="ide-workbench">
+        <aside id="fileExplorer" class="file-explorer" aria-label="Workspace File Explorer">
+          <div class="explorer-header">
+            <span class="explorer-title">Explorer</span>
+            <button type="button" class="explorer-close-btn" onclick="toggleFileExplorer(false)" title="Collapse Explorer">&#10005;</button>
+          </div>
+          <div id="fileTree" class="file-tree">
+            <div class="tree-empty">No workspace files yet.</div>
+          </div>
+        </aside>
+        <div class="editor-pane">
+          <div class="editor-header">
+            <div class="editor-breadcrumb-wrap">
+              <button type="button" id="explorerToggleBtn" class="explorer-toggle-btn" onclick="toggleFileExplorer()" title="Toggle File Explorer">&#9776; Files</button>
+              <div id="editorBreadcrumb" class="editor-breadcrumb"><span class="crumb-muted">workspace</span></div>
+            </div>
+            <div class="editor-actions">
+              <span id="specReadOnlyBadge" class="spec-badge" hidden>Spec (Read-Only)</span>
+              <span id="saveStatus" class="save-status"></span>
+              <button type="button" id="saveFileBtn" onclick="saveActiveFile()" disabled>Save File (Ctrl+S)</button>
+              <button type="button" id="diffToggleBtn" class="diff-toggle-btn" onclick="toggleLastDiff()">View Last Diff</button>
+            </div>
+          </div>
+          <textarea id="viewer" spellcheck="false" readonly>No workspace artifacts yet. Select an example or enter a prompt to launch the 5-stage SDLC pipeline.</textarea>
         </div>
       </div>
-      <textarea id="viewer" spellcheck="false" readonly>No workspace artifacts yet. Select an example or enter a prompt to launch the 5-stage SDLC pipeline.</textarea>
 
       <div class="runner-panel">
         <div class="runner-header">
@@ -688,11 +884,14 @@
 
   <script>
     let activeFile = null;
+    let lastViewedFile = null;
+    let isViewingDiff = false;
     let currentSessionId = null;
     let workspaceFiles = [];
     let isPipelineRunning = false;
     const savedContents = {};
     const draftBuffers = {};
+    const collapsedFolders = {};
 
     const EXAMPLES = [
       'Build a Python password strength checker module password_checker.py with check_strength(password) returning score (0-4), label (weak/fair/good/strong), and feedback list, plus unit tests.',
@@ -774,40 +973,217 @@
       );
     }
 
+    function toggleFileExplorer(forceOpen) {
+      const explorer = document.getElementById('fileExplorer');
+      if (!explorer) return;
+      if (typeof forceOpen === 'boolean') {
+        explorer.classList.toggle('collapsed', !forceOpen);
+      } else {
+        explorer.classList.toggle('collapsed');
+      }
+    }
+
+    function getFileIconInfo(path) {
+      if (isSpecFile(path)) {
+        return { badge: '\uD83D\uDD12', cls: 'spec' };
+      }
+      const base = path.split('/').pop();
+      const lower = base.toLowerCase();
+      if (lower.startsWith('test_') && lower.endsWith('.py')) return { badge: 'TST', cls: 'test' };
+      if (lower.endsWith('.py')) return { badge: 'PY', cls: 'py' };
+      if (lower.endsWith('.md')) return { badge: 'MD', cls: 'md' };
+      if (lower.endsWith('.html') || lower.endsWith('.htm')) return { badge: 'HTM', cls: 'html' };
+      if (lower.endsWith('.css')) return { badge: 'CSS', cls: 'js' };
+      if (lower.endsWith('.js')) return { badge: 'JS', cls: 'js' };
+      if (lower.endsWith('.json')) return { badge: '{}', cls: 'json' };
+      return { badge: 'TXT', cls: '' };
+    }
+
+    function updateBreadcrumb() {
+      const el = document.getElementById('editorBreadcrumb');
+      if (!el) return;
+      el.innerHTML = '';
+      const rootSpan = document.createElement('span');
+      rootSpan.className = 'crumb-muted';
+      rootSpan.textContent = 'workspace';
+      el.appendChild(rootSpan);
+
+      if (isViewingDiff) {
+        el.appendChild(document.createTextNode(' / Last Checkpoint Diff'));
+        return;
+      }
+      if (!activeFile) {
+        const emptySpan = document.createElement('span');
+        emptySpan.className = 'crumb-muted';
+        emptySpan.textContent = ' / No file selected';
+        el.appendChild(emptySpan);
+        return;
+      }
+      const parts = activeFile.split('/');
+      parts.forEach((part, idx) => {
+        el.appendChild(document.createTextNode(' / '));
+        if (idx === parts.length - 1) {
+          const strong = document.createElement('strong');
+          strong.textContent = part;
+          el.appendChild(strong);
+        } else {
+          const seg = document.createElement('span');
+          seg.className = 'crumb-muted';
+          seg.textContent = part;
+          el.appendChild(seg);
+        }
+      });
+    }
+
     function updateEditorChrome() {
       const viewer = document.getElementById('viewer');
       const specBadge = document.getElementById('specReadOnlyBadge');
       const saveBtn = document.getElementById('saveFileBtn');
-      const canEdit = Boolean(activeFile) && !isSpecFile(activeFile) && !isPipelineRunning;
+      const diffBtn = document.getElementById('diffToggleBtn');
+      const canEdit = Boolean(activeFile) && !isViewingDiff && !isSpecFile(activeFile) && !isPipelineRunning;
       viewer.readOnly = !canEdit;
-      specBadge.hidden = !isSpecFile(activeFile);
+      specBadge.hidden = isViewingDiff || !isSpecFile(activeFile);
       saveBtn.disabled = !canEdit || !isFileDirty(activeFile);
+      if (diffBtn) {
+        diffBtn.classList.toggle('active', isViewingDiff);
+        diffBtn.textContent = isViewingDiff && lastViewedFile ? 'Back to File' : 'View Last Diff';
+      }
+      updateBreadcrumb();
     }
 
-    function renderTabs() {
-      const tabs = document.getElementById('tabs');
-      tabs.innerHTML = '';
-      workspaceFiles.forEach(f => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.dataset.path = f;
-        btn.className = 'tab' + (f === activeFile ? ' active' : '');
-        btn.appendChild(document.createTextNode(f));
-        if (isFileDirty(f)) {
-          const dot = document.createElement('span');
-          dot.className = 'dirty-dot';
-          dot.title = 'Unsaved changes';
-          dot.textContent = '\u25cf';
-          btn.appendChild(dot);
+    function createTreeFileItem(fullPath, displayName, depth) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.path = fullPath;
+      btn.className = 'tree-file-btn' + (!isViewingDiff && fullPath === activeFile ? ' active' : '');
+      btn.style.paddingLeft = `${depth * 12 + 8}px`;
+      btn.title = isSpecFile(fullPath) ? `${fullPath} (Read-Only Spec)` : fullPath;
+
+      const iconInfo = getFileIconInfo(fullPath);
+      const icon = document.createElement('span');
+      icon.className = 'file-icon ' + iconInfo.cls;
+      icon.textContent = iconInfo.badge;
+      btn.appendChild(icon);
+
+      const label = document.createElement('span');
+      label.className = 'tree-file-name';
+      label.textContent = displayName;
+      btn.appendChild(label);
+
+      if (isFileDirty(fullPath)) {
+        const dot = document.createElement('span');
+        dot.className = 'dirty-dot';
+        dot.title = 'Unsaved changes';
+        dot.textContent = '\u25cf';
+        btn.appendChild(dot);
+      }
+
+      btn.onclick = () => loadFile(fullPath);
+      return btn;
+    }
+
+    function createFolderSection(folderKey, labelText, depth, roLabel = '') {
+      const wrapper = document.createElement('div');
+      const folderBtn = document.createElement('button');
+      folderBtn.type = 'button';
+      folderBtn.className = 'tree-folder-btn';
+      folderBtn.style.paddingLeft = `${depth * 12 + 4}px`;
+
+      const isCollapsed = Boolean(collapsedFolders[folderKey]);
+      const chevron = document.createElement('span');
+      chevron.className = 'tree-chevron';
+      chevron.textContent = isCollapsed ? '\u25b8' : '\u25be';
+      folderBtn.appendChild(chevron);
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = labelText;
+      folderBtn.appendChild(nameSpan);
+
+      if (roLabel) {
+        const pill = document.createElement('span');
+        pill.className = 'tree-ro-pill';
+        pill.textContent = roLabel;
+        folderBtn.appendChild(pill);
+      }
+
+      const children = document.createElement('div');
+      children.className = 'tree-children';
+      children.hidden = isCollapsed;
+
+      folderBtn.onclick = () => {
+        collapsedFolders[folderKey] = !collapsedFolders[folderKey];
+        const collapsedNow = Boolean(collapsedFolders[folderKey]);
+        children.hidden = collapsedNow;
+        chevron.textContent = collapsedNow ? '\u25b8' : '\u25be';
+      };
+
+      wrapper.appendChild(folderBtn);
+      wrapper.appendChild(children);
+      return { wrapper, children };
+    }
+
+    function renderWorkspaceBranch(container, paths, prefix, depth) {
+      const folders = new Map();
+      const files = [];
+      paths.forEach(p => {
+        const rel = prefix ? p.slice(prefix.length) : p;
+        const slashIdx = rel.indexOf('/');
+        if (slashIdx === -1) {
+          files.push({ fullPath: p, name: rel });
+        } else {
+          const dir = rel.slice(0, slashIdx);
+          if (!folders.has(dir)) folders.set(dir, []);
+          folders.get(dir).push(p);
         }
-        btn.onclick = () => loadFile(f);
-        tabs.appendChild(btn);
       });
+
+      Array.from(folders.keys()).sort().forEach(dir => {
+        const nextPrefix = prefix + dir + '/';
+        const section = createFolderSection('dir:' + nextPrefix, dir + '/', depth);
+        renderWorkspaceBranch(section.children, folders.get(dir), nextPrefix, depth + 1);
+        container.appendChild(section.wrapper);
+      });
+
+      files.sort((a, b) => a.name.localeCompare(b.name)).forEach(item => {
+        container.appendChild(createTreeFileItem(item.fullPath, item.name, depth));
+      });
+    }
+
+    function renderFileTree() {
+      const tree = document.getElementById('fileTree');
+      if (!tree) return;
+      tree.innerHTML = '';
+
+      if (workspaceFiles.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'tree-empty';
+        empty.textContent = 'No workspace files yet.';
+        tree.appendChild(empty);
+        return;
+      }
+
+      const specFiles = workspaceFiles.filter(f => isSpecFile(f)).sort();
+      const sourceFiles = workspaceFiles.filter(f => !isSpecFile(f));
+
+      if (specFiles.length > 0) {
+        const specSection = createFolderSection('group:.factory', '.factory/', 0, '\uD83D\uDD12 RO');
+        specFiles.forEach(f => {
+          const name = f.slice('.factory/'.length);
+          specSection.children.appendChild(createTreeFileItem(f, name, 1));
+        });
+        tree.appendChild(specSection.wrapper);
+      }
+
+      if (sourceFiles.length > 0) {
+        const wsSection = createFolderSection('group:workspace', 'workspace/', 0);
+        renderWorkspaceBranch(wsSection.children, sourceFiles, '', 1);
+        tree.appendChild(wsSection.wrapper);
+      }
     }
 
     function onEditorInput() {
       const viewer = document.getElementById('viewer');
-      if (!activeFile || isSpecFile(activeFile) || isPipelineRunning) return;
+      if (!activeFile || isViewingDiff || isSpecFile(activeFile) || isPipelineRunning) return;
       const val = viewer.value;
       if (val === savedContents[activeFile]) {
         delete draftBuffers[activeFile];
@@ -815,7 +1191,7 @@
         draftBuffers[activeFile] = val;
       }
       document.getElementById('saveStatus').textContent = '';
-      renderTabs();
+      renderFileTree();
       updateEditorChrome();
     }
 
@@ -830,11 +1206,14 @@
       Object.keys(draftBuffers).forEach(k => {
         if (!fileSet.has(k)) delete draftBuffers[k];
       });
+      if (lastViewedFile && !fileSet.has(lastViewedFile)) {
+        lastViewedFile = null;
+      }
 
-      renderTabs();
-      if (workspaceFiles.length > 0 && (!activeFile || selectFirst || !fileSet.has(activeFile))) {
+      renderFileTree();
+      if (workspaceFiles.length > 0 && !isViewingDiff && (!activeFile || selectFirst || !fileSet.has(activeFile))) {
         await loadFile(workspaceFiles[workspaceFiles.length - 1]);
-      } else if (activeFile && isPipelineRunning && !isFileDirty(activeFile)) {
+      } else if (activeFile && !isViewingDiff && isPipelineRunning && !isFileDirty(activeFile)) {
         await loadFile(activeFile);
       } else {
         updateEditorChrome();
@@ -842,12 +1221,14 @@
     }
 
     async function loadFile(path) {
+      isViewingDiff = false;
       activeFile = path;
+      lastViewedFile = path;
       const viewer = document.getElementById('viewer');
       document.getElementById('saveStatus').textContent = '';
       if (isFileDirty(path)) {
         viewer.value = draftBuffers[path];
-        renderTabs();
+        renderFileTree();
         updateEditorChrome();
         return;
       }
@@ -856,7 +1237,7 @@
       const data = await res.json();
       savedContents[path] = data.content;
       viewer.value = data.content;
-      renderTabs();
+      renderFileTree();
       updateEditorChrome();
     }
 
@@ -883,7 +1264,7 @@
         savedContents[path] = content;
         delete draftBuffers[path];
         statusEl.innerHTML = '<span class="ok">Saved ' + escapeHtml(data.path || path) + '</span>';
-        renderTabs();
+        renderFileTree();
         updateEditorChrome();
         return true;
       } catch (err) {
@@ -906,19 +1287,32 @@
       return true;
     }
 
+    async function toggleLastDiff() {
+      if (isViewingDiff && lastViewedFile && workspaceFiles.includes(lastViewedFile)) {
+        await loadFile(lastViewedFile);
+        return;
+      }
+      await showDiff();
+    }
+
     async function showDiff() {
       const res = await fetch('/api/diff');
       const data = await res.json();
+      if (activeFile) {
+        lastViewedFile = activeFile;
+      }
+      isViewingDiff = true;
       activeFile = null;
       document.getElementById('saveStatus').textContent = '';
       document.getElementById('viewer').value = data.diff;
-      renderTabs();
+      renderFileTree();
       updateEditorChrome();
     }
 
     async function undoLast() {
       const res = await fetch('/api/undo', { method: 'POST' });
       const data = await res.json();
+      isViewingDiff = false;
       Object.keys(savedContents).forEach(k => delete savedContents[k]);
       Object.keys(draftBuffers).forEach(k => delete draftBuffers[k]);
       document.getElementById('saveStatus').textContent = '';
@@ -930,10 +1324,12 @@
       const res = await fetch('/api/reset', { method: 'POST' });
       await res.json();
       activeFile = null;
+      lastViewedFile = null;
+      isViewingDiff = false;
       workspaceFiles = [];
       Object.keys(savedContents).forEach(k => delete savedContents[k]);
       Object.keys(draftBuffers).forEach(k => delete draftBuffers[k]);
-      document.getElementById('tabs').innerHTML = '';
+      renderFileTree();
       document.getElementById('saveStatus').textContent = '';
       document.getElementById('viewer').value = 'Workspace cleared.';
       document.getElementById('feed').innerHTML = '';
@@ -1307,7 +1703,7 @@
           setStatus('Spec Review', 'running');
           addEventCard(
             `<div class="approval-box"><strong>Spec Review Checkpoint</strong><br/>` +
-            `Stages 1 &amp; 2 are complete. Open the file viewer tabs to review:<br/>` +
+            `Stages 1 &amp; 2 are complete. Use the File Explorer to review:<br/>` +
             `<code>.factory/01_requirements.md</code>, <code>.factory/02_architecture.md</code>, ` +
             `<code>.factory/03_tasks.md</code><br/><br/>` +
             `<button class="primary" onclick="submitSpecApproval(true)">Approve Specs &amp; Build</button> ` +

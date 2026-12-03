@@ -40,9 +40,13 @@ flowchart LR
 
 ## Key Engineering Features
 * **Least-Privilege Tool Enforcement (`agents/roles.py`, `agents/base_agent.py`):** Each agent receives only the tool declarations required for its SDLC stage, enforced at both Gemini schema generation and runtime dispatch.
-* **Defense-in-Depth Workspace Sandbox (`tools.py`):** Canonical path resolution (`_safe_path`), symlink & `.git` metadata blocking, regex `COMMAND_DENYLIST`, human-in-the-loop (`confirm_fn`) approval gates, and isolated `workspace/.git` checkpoints with one-click rollback.
+* **Command & Path Guardrails for Local Single-User Use (`tools.py`, `web_server.py`):** Canonical path resolution (`_safe_path`), symlink / `.git` / `.env` file blocking, localhost-only HTTP `Origin` & `Host` guard middleware on `/api/*`, strict CSP (`sandbox allow-scripts; default-src 'none'; ...; connect-src 'none'`) on `/workspace-preview`, human-in-the-loop (`confirm_fn`) approval gates, and isolated `workspace/.git` checkpoints with one-click rollback. *Note: the regex `COMMAND_DENYLIST` paired with `shell=True` is a local speed bump for single-user development rather than OS-level or container sandboxing.*
 * **Deterministic Fast-Path & Self-Healing QA (`pipeline/orchestrator.py`):** Runs `python -m unittest discover -v` deterministically first; on failure, injects inline `.py` snapshots into Stage 4, auto-runs `unittest` after every Python edit, and exits immediately upon `Exit Code: 0` (capped at 8 steps).
-* **Dual CLI & 5-Stage Web Workbench (`web_server.py`, `static/index.html`):** Run headlessly via CLI or monitor live SSE tool streams, step/token telemetry, unified diffs, and HITL approval prompts in the browser.
+* **Dual CLI & Interactive 5-Stage Web Workbench (`web_server.py`, `static/index.html`):**
+  * **VS Code-Style File Explorer & Live Code Editor:** Hierarchical tree grouping read-only `.factory/` specs and workspace source/test/doc files, breadcrumb header, dirty-state tracking, `Ctrl+S` / checkpointed auto-save (`/api/workspace/save`), and `View Last Diff` toggle.
+  * **Interactive WebSocket Terminal (`/ws/terminal`):** Streams live command output, supports interactive `stdin` prompts with command history, stops process trees cleanly, scrubs credential environment variables, and enforces a 60s timeout.
+  * **`"Ask AI to Fix"` Self-Healing Loop (`/api/workspace/fix`):** Launches a bounded AI repair pass from failing `unittest` output with anti-cheat assertion verification and automatic re-testing.
+  * **Real-Time Pipeline Telemetry & Spec Review:** Live SSE tool streams, step/token telemetry, optional post-Stage-2 spec review gate, and 36 automated unit & integration tests (`tests/test_factory.py`).
 
 ---
 
@@ -65,7 +69,7 @@ For full architectural diagrams, design trade-offs, and bug root-cause analyses,
 # 1. Install dependencies
 pip install -r requirements.txt
 
-# 2. Copy .env.example to .env and set your Gemini API key
+# 2. Configure your Gemini API key (supports AIVAR_ENV_FILE, ~/.aivar/.env, or repo .env)
 Copy-Item .env.example .env
 # Edit .env -> GEMINI_API_KEY=your_api_key_here
 

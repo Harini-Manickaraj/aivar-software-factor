@@ -4,13 +4,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
 import tools
 
-load_dotenv()
+tools.load_app_env()
 
 MODEL_CHAIN = [
     os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),

@@ -6,6 +6,7 @@ import stat
 import subprocess
 from pathlib import Path
 
+from dotenv import load_dotenv
 from rich.console import Console
 from rich.panel import Panel
 
@@ -27,6 +28,48 @@ def _make_safe_env() -> dict:
 BASE_DIR = Path(__file__).resolve().parent
 WORKSPACE_DIR = (BASE_DIR / "workspace").resolve()
 WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def resolve_env_file() -> Path:
+    """Resolve .env path: AIVAR_ENV_FILE -> ~/.aivar/.env (if present) -> repo .env."""
+    override = os.getenv("AIVAR_ENV_FILE", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    home_env = Path.home() / ".aivar" / ".env"
+    if home_env.is_file():
+        return home_env.resolve()
+    return (BASE_DIR / ".env").resolve()
+
+
+def load_app_env() -> Path:
+    """Load environment variables from the resolved external or repo .env file."""
+    env_path = resolve_env_file()
+    if env_path.is_file():
+        load_dotenv(dotenv_path=env_path, override=False)
+    else:
+        load_dotenv(override=False)
+    return env_path
+
+
+def _is_env_name(name: str) -> bool:
+    """Return True if a filename/segment is .env or .env.* (case-insensitive)."""
+    lower = name.lower()
+    return lower == ".env" or lower.startswith(".env.")
+
+
+def _is_blocked_env_path(resolved_target: Path) -> bool:
+    """Return True if the resolved path points to any .env/.env.* file or configured env file."""
+    if _is_env_name(resolved_target.name):
+        return True
+    if resolved_target == (BASE_DIR / ".env").resolve():
+        return True
+    if resolved_target == resolve_env_file():
+        return True
+    if resolved_target.is_relative_to(WORKSPACE_DIR):
+        for part in resolved_target.relative_to(WORKSPACE_DIR).parts:
+            if _is_env_name(part):
+                return True
+    return False
 
 console = Console()
 MAX_OUTPUT_CHARS = 8000
@@ -135,7 +178,7 @@ def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
 
 
 def _safe_path(file_path: str) -> Path:
-    """Resolves a path inside WORKSPACE_DIR and blocks traversal & symlinks."""
+    """Resolves a path inside WORKSPACE_DIR and blocks traversal, symlinks, .git, and .env files."""
     if not file_path or not file_path.strip():
         raise ValueError("File path cannot be empty.")
 
@@ -151,6 +194,8 @@ def _safe_path(file_path: str) -> Path:
         raise ValueError(f"Access denied: '{file_path}' escapes the workspace sandbox.")
     if resolved_target == WORKSPACE_DIR / ".git" or (WORKSPACE_DIR / ".git") in resolved_target.parents:
         raise ValueError("Access denied: Direct access to workspace .git metadata is blocked.")
+    if _is_blocked_env_path(resolved_target):
+        raise ValueError("Access denied: Direct access to .env files is blocked.")
     return resolved_target
 
 
@@ -249,6 +294,8 @@ def list_files(directory: str = ".") -> str:
                 rel_d = (rel_root / d).as_posix()
                 entries.append(f"{rel_d}/")
             for f in sorted(files):
+                if _is_env_name(f):
+                    continue
                 rel_f = (rel_root / f).as_posix()
                 entries.append(rel_f)
 
@@ -258,9 +305,11 @@ def list_files(directory: str = ".") -> str:
 
 
 def read_file(file_path: str) -> str:
-    """Reads a UTF-8 text file inside the workspace safely, rejecting binary files."""
+    """Reads a UTF-8 text file inside the workspace safely, rejecting binary and .env files."""
     try:
         target = _safe_path(file_path)
+        if _is_blocked_env_path(target):
+            raise ValueError("Access denied: Direct access to .env files is blocked.")
         if not target.exists() or not target.is_file():
             return f"Error: File '{file_path}' not found."
 
@@ -279,10 +328,12 @@ def read_file(file_path: str) -> str:
 def write_file(file_path: str, content: str) -> str:
     """Creates or overwrites a file inside the workspace after saving a Git checkpoint."""
     try:
+        target = _safe_path(file_path)
+        if _is_blocked_env_path(target):
+            raise ValueError("Access denied: Direct access to .env files is blocked.")
         role = _get_current_role()
         if role:
             check_write_permission(role, file_path, operation="write")
-        target = _safe_path(file_path)
         checkpoint_workspace(f"before write_file({file_path})")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
@@ -295,10 +346,12 @@ def write_file(file_path: str, content: str) -> str:
 def edit_file(file_path: str, old_str: str, new_str: str) -> str:
     """Replaces an exact unique substring in an existing workspace file and returns a unified diff."""
     try:
+        target = _safe_path(file_path)
+        if _is_blocked_env_path(target):
+            raise ValueError("Access denied: Direct access to .env files is blocked.")
         role = _get_current_role()
         if role:
             check_write_permission(role, file_path, operation="write")
-        target = _safe_path(file_path)
         if not target.exists() or not target.is_file():
             return f"Error: File '{file_path}' not found."
 
@@ -338,6 +391,8 @@ def grep_search(pattern: str, directory: str = ".") -> str:
         for root, dirs, files in os.walk(target):
             dirs[:] = [d for d in dirs if d not in {"__pycache__", ".git", ".pytest_cache"}]
             for fname in sorted(files):
+                if _is_env_name(fname):
+                    continue
                 fpath = Path(root) / fname
                 try:
                     lines = fpath.read_text(encoding="utf-8").splitlines()

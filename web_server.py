@@ -12,22 +12,29 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-import pipeline.orchestrator
-from pipeline.orchestrator import STAGE_ORDER, run_software_factory
 import tools
 
-load_dotenv()
+tools.load_app_env()
+
+import pipeline.orchestrator
+from pipeline.orchestrator import STAGE_ORDER, run_software_factory
 
 ALLOWED_ORIGINS = {"http://127.0.0.1:8000", "http://localhost:8000"}
+ALLOWED_HOSTS = {"127.0.0.1:8000", "localhost:8000", "testserver"}
 ALLOWED_SAVE_EXTENSIONS = {".py", ".html", ".css", ".js", ".md", ".json", ".csv", ".txt"}
 TERMINAL_TIMEOUT_SEC = 60
+MAX_COMPLETED_SESSIONS = 20
+PREVIEW_CSP = (
+    "sandbox allow-scripts; default-src 'none'; "
+    "script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src data:; connect-src 'none'"
+)
 
 app = FastAPI(title="AIVAR Agentic Software Factory Workbench")
 
@@ -39,31 +46,46 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def origin_and_host_guard(request: Request, call_next):
+    """Reject cross-origin CSRF attempts (including text/plain) and invalid Host headers on /api/*."""
+    if request.url.path.startswith("/api/"):
+        host = (request.headers.get("host") or "").strip().lower()
+        if host not in ALLOWED_HOSTS:
+            return JSONResponse({"detail": "Forbidden: Invalid Host header."}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin is not None and origin.strip().lower() not in ALLOWED_ORIGINS:
+            return JSONResponse({"detail": "Forbidden: Cross-origin request blocked."}, status_code=403)
+    return await call_next(request)
+
+
 STATIC_DIR = Path(__file__).parent / "static"
 STATIC_DIR.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 tools.WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
 
-# workspace-preview: serve workspace files with a strict CSP sandbox so
-# previewed HTML cannot call back into the API or exfiltrate data.
-from starlette.staticfiles import StaticFiles as _StarletteStatic
-_workspace_static = _StarletteStatic(directory=str(tools.WORKSPACE_DIR), html=True)
-
 
 @app.get("/workspace-preview/{path:path}", response_class=Response)
 async def workspace_preview(path: str) -> Response:
-    """Serve workspace files in a null-origin sandbox (CSP: sandbox allow-scripts)."""
-    from starlette.requests import Request as _Request
-    from starlette.responses import Response as _Response
+    """Serve workspace files in a strict null-origin sandbox before existence checks."""
+    rel = path.lstrip("/")
+    if not rel or rel.endswith("/"):
+        rel = f"{rel}index.html"
 
-    file_path = tools.WORKSPACE_DIR / path
-    if not file_path.exists() or not file_path.is_file():
-        return Response("Not found", status_code=404)
-    # Resolve inside workspace to block traversal
+    # Validate path and reject .env / .factory BEFORE checking existence (prevents 404 vs 403 leak)
     try:
-        tools._safe_path(path)
+        file_path = tools._safe_path(rel)
     except ValueError:
-        return Response("Access denied", status_code=403)
+        return Response("Access denied", status_code=403, headers={"Content-Security-Policy": PREVIEW_CSP})
+
+    rel_parts = file_path.relative_to(tools.WORKSPACE_DIR).parts
+    if any(part.lower() == ".factory" for part in rel_parts):
+        return Response("Access denied", status_code=403, headers={"Content-Security-Policy": PREVIEW_CSP})
+
+    if not file_path.exists() or not file_path.is_file():
+        return Response("Not found", status_code=404, headers={"Content-Security-Policy": PREVIEW_CSP})
 
     content = file_path.read_bytes()
     suffix = file_path.suffix.lower()
@@ -76,13 +98,24 @@ async def workspace_preview(path: str) -> Response:
     }
     ctype = content_type_map.get(suffix, "application/octet-stream")
     headers = {
-        "Content-Security-Policy": "sandbox allow-scripts",
+        "Content-Security-Policy": PREVIEW_CSP,
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
     }
     return Response(content=content, media_type=ctype, headers=headers)
 
 SESSIONS: Dict[str, Dict[str, Any]] = {}
+_SESSIONS_LOCK = threading.Lock()
+
+
+def _prune_completed_sessions(max_completed: int = MAX_COMPLETED_SESSIONS) -> None:
+    """Evict completed sessions older than the most recent `max_completed` runs."""
+    with _SESSIONS_LOCK:
+        completed_ids = [sid for sid, state in SESSIONS.items() if state.get("done", False)]
+        excess = len(completed_ids) - max_completed
+        if excess > 0:
+            for sid in completed_ids[:excess]:
+                SESSIONS.pop(sid, None)
 
 
 class FactoryRunRequest(BaseModel):
@@ -213,7 +246,12 @@ def _list_workspace_files() -> List[str]:
     ws.mkdir(parents=True, exist_ok=True)
     files: List[str] = []
     for p in sorted(ws.rglob("*")):
-        if p.is_file() and ".git" not in p.parts and "__pycache__" not in p.parts:
+        if (
+            p.is_file()
+            and ".git" not in p.parts
+            and "__pycache__" not in p.parts
+            and not any(tools._is_env_name(part) for part in p.relative_to(ws).parts)
+        ):
             files.append(p.relative_to(ws).as_posix())
     return files
 
@@ -375,7 +413,9 @@ async def fix_workspace(req: WorkspaceFixRequest) -> Dict[str, Any]:
     if not req.error_output.strip():
         raise HTTPException(status_code=400, detail="Error output cannot be empty.")
 
-    if any(not s.get("done", False) for s in SESSIONS.values()):
+    with _SESSIONS_LOCK:
+        active_session = any(not s.get("done", False) for s in SESSIONS.values())
+    if active_session:
         raise HTTPException(
             status_code=409,
             detail="A factory pipeline session is currently active.",
@@ -623,7 +663,9 @@ async def start_factory(req: FactoryRunRequest) -> Dict[str, Any]:
         "spec_approved": None,  # None = pending, True = approved, False = cancelled
         "done": False,
     }
-    SESSIONS[session_id] = session_state
+    with _SESSIONS_LOCK:
+        SESSIONS[session_id] = session_state
+    _prune_completed_sessions()
 
     def push_event(payload: Dict[str, Any]) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, payload)
@@ -667,6 +709,7 @@ async def start_factory(req: FactoryRunRequest) -> Dict[str, Any]:
             push_event({"type": "pipeline_error", "failed_stage": "Runtime", "error": str(exc)})
         finally:
             session_state["done"] = True
+            _prune_completed_sessions()
             push_event({"type": "stream_close"})
 
     threading.Thread(target=worker, daemon=True).start()
