@@ -1,10 +1,14 @@
-﻿import asyncio
+import asyncio
 import codecs
+from contextlib import asynccontextmanager
+import html as html_lib
 import json
+import logging
+import mimetypes
 import os
 import re
+import secrets
 import shutil
-import signal
 import subprocess
 import threading
 import time
@@ -14,6 +18,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -26,17 +31,35 @@ import pipeline.orchestrator
 from pipeline.orchestrator import STAGE_ORDER, run_software_factory
 
 ALLOWED_ORIGINS = {"http://127.0.0.1:8000", "http://localhost:8000"}
-ALLOWED_HOSTS = {"127.0.0.1:8000", "localhost:8000", "testserver"}
+ALLOWED_HOST_NAMES = {"127.0.0.1", "localhost", "testserver"}
+ALLOWED_HOSTS = {"127.0.0.1:8000", "localhost:8000", "testserver", "127.0.0.1", "localhost"}
 ALLOWED_SAVE_EXTENSIONS = {".py", ".html", ".css", ".js", ".md", ".json", ".csv", ".txt"}
 TERMINAL_TIMEOUT_SEC = 60
+COMMAND_APPROVAL_TIMEOUT_SEC = 300
+SPEC_APPROVAL_TIMEOUT_SEC = 3600
 MAX_COMPLETED_SESSIONS = 20
+MAX_EVENT_HISTORY = 500
+MAX_PROMPT_CHARS = 8000
+SESSION_TOKEN = secrets.token_urlsafe(24)
 PREVIEW_CSP = (
     "sandbox allow-scripts; default-src 'none'; "
     "script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "img-src data:; connect-src 'none'"
 )
 
-app = FastAPI(title="AIVAR Agentic Software Factory Workbench")
+mimetypes.add_type("text/markdown", ".md")
+mimetypes.add_type("image/svg+xml", ".svg")
+logger = logging.getLogger("aivar.web_server")
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    if not shutil.which("git"):
+        logger.warning("git executable not found on PATH; workspace checkpointing and rollback are unavailable.")
+    yield
+
+
+app = FastAPI(title="AIVAR Agentic Software Factory Workbench", lifespan=_lifespan)
 
 # Restrict CORS to localhost origins only — no wildcard
 app.add_middleware(
@@ -44,20 +67,45 @@ app.add_middleware(
     allow_origins=sorted(ALLOWED_ORIGINS),
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-AIVAR-Token"],
+)
+
+# Restrict Host header across HTTP and WebSocket connections
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=["127.0.0.1", "localhost", "testserver"],
 )
 
 
 @app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """Apply baseline security headers to main HTML and static asset responses."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
+
+@app.middleware("http")
 async def origin_and_host_guard(request: Request, call_next):
-    """Reject cross-origin CSRF attempts (including text/plain) and invalid Host headers on /api/*."""
+    """Reject cross-origin CSRF attempts, invalid Host headers, and missing session tokens on /api/*."""
     if request.url.path.startswith("/api/"):
         host = (request.headers.get("host") or "").strip().lower()
-        if host not in ALLOWED_HOSTS:
+        host_name = host.split(":")[0]
+        if host not in ALLOWED_HOSTS and host_name not in ALLOWED_HOST_NAMES:
             return JSONResponse({"detail": "Forbidden: Invalid Host header."}, status_code=403)
         origin = request.headers.get("origin")
         if origin is not None and origin.strip().lower() not in ALLOWED_ORIGINS:
             return JSONResponse({"detail": "Forbidden: Cross-origin request blocked."}, status_code=403)
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            provided = (request.headers.get("x-aivar-token") or "").strip()
+            if not provided or not secrets.compare_digest(provided, SESSION_TOKEN):
+                return JSONResponse(
+                    {"detail": "Forbidden: Missing or invalid session token."},
+                    status_code=403,
+                )
     return await call_next(request)
 
 
@@ -80,23 +128,22 @@ async def workspace_preview(path: str) -> Response:
     except ValueError:
         return Response("Access denied", status_code=403, headers={"Content-Security-Policy": PREVIEW_CSP})
 
-    rel_parts = file_path.relative_to(tools.WORKSPACE_DIR).parts
-    if any(part.lower() == ".factory" for part in rel_parts):
+    rel_parts = file_path.relative_to(tools.WORKSPACE_DIR.resolve()).parts
+    if any(part.rstrip(". ").casefold() == ".factory" for part in rel_parts):
         return Response("Access denied", status_code=403, headers={"Content-Security-Policy": PREVIEW_CSP})
 
     if not file_path.exists() or not file_path.is_file():
         return Response("Not found", status_code=404, headers={"Content-Security-Policy": PREVIEW_CSP})
 
     content = file_path.read_bytes()
-    suffix = file_path.suffix.lower()
-    content_type_map = {
-        ".html": "text/html; charset=utf-8",
-        ".css": "text/css; charset=utf-8",
-        ".js": "application/javascript; charset=utf-8",
-        ".json": "application/json; charset=utf-8",
-        ".txt": "text/plain; charset=utf-8",
-    }
-    ctype = content_type_map.get(suffix, "application/octet-stream")
+    guessed_type, _ = mimetypes.guess_type(str(file_path))
+    if guessed_type and (
+        guessed_type.startswith("text/")
+        or guessed_type in ("application/javascript", "application/json")
+    ):
+        ctype = f"{guessed_type}; charset=utf-8"
+    else:
+        ctype = guessed_type or "application/octet-stream"
     headers = {
         "Content-Security-Policy": PREVIEW_CSP,
         "X-Content-Type-Options": "nosniff",
@@ -106,6 +153,24 @@ async def workspace_preview(path: str) -> Response:
 
 SESSIONS: Dict[str, Dict[str, Any]] = {}
 _SESSIONS_LOCK = threading.Lock()
+_FIX_LOCK = threading.Lock()
+
+
+def _is_factory_busy() -> bool:
+    """Return True if any factory pipeline session or workspace quick-fix is currently active."""
+    with _SESSIONS_LOCK:
+        if any(not s.get("done", False) for s in SESSIONS.values()):
+            return True
+    return _FIX_LOCK.locked()
+
+
+def _require_factory_idle() -> None:
+    """Raise HTTP 409 Conflict if a factory pipeline or quick-fix run is currently active."""
+    if _is_factory_busy():
+        raise HTTPException(
+            status_code=409,
+            detail="A factory pipeline or quick-fix session is currently active.",
+        )
 
 
 def _prune_completed_sessions(max_completed: int = MAX_COMPLETED_SESSIONS) -> None:
@@ -120,19 +185,16 @@ def _prune_completed_sessions(max_completed: int = MAX_COMPLETED_SESSIONS) -> No
 
 class FactoryRunRequest(BaseModel):
     prompt: str
-    auto_approve_tests: bool = True
+    auto_approve_tests: bool = False
     iterate: bool = False
     pause_after_spec: bool = False  # pause after Stage 2 for user spec review before Stage 3
 
 
+StartFactoryRequest = FactoryRunRequest
+
+
 class ApprovalDecision(BaseModel):
     approved: bool
-
-
-class WorkspaceRunRequest(BaseModel):
-    command: str
-    stdin_input: str = ""
-    confirm_execution: bool = False  # must be True unless auto_approve is set by API context
 
 
 class WorkspaceSaveRequest(BaseModel):
@@ -145,100 +207,12 @@ class WorkspaceFixRequest(BaseModel):
     target_file: str = ""
 
 
-_FIX_LOCK = threading.Lock()
-
-
 def _find_blocked_command_pattern(cmd: str) -> Optional[str]:
     """Return the first matching COMMAND_DENYLIST pattern, or None if allowed."""
     for blocked in tools.COMMAND_DENYLIST:
         if re.search(blocked, cmd, flags=re.IGNORECASE):
             return blocked
     return None
-
-
-def _kill_windows_tree_kernel32(root_pid: int) -> None:
-    """Fallback Windows process-tree terminator using kernel32 toolhelp snapshot."""
-    import ctypes
-    import ctypes.wintypes as wintypes
-
-    th32cs_snapprocess = 0x00000002
-    process_terminate = 0x0001
-
-    class PROCESSENTRY32W(ctypes.Structure):
-        _fields_ = [
-            ("dwSize", wintypes.DWORD),
-            ("cntUsage", wintypes.DWORD),
-            ("th32ProcessID", wintypes.DWORD),
-            ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
-            ("th32ModuleID", wintypes.DWORD),
-            ("cntThreads", wintypes.DWORD),
-            ("th32ParentProcessID", wintypes.DWORD),
-            ("pcPriClassBase", wintypes.LONG),
-            ("dwFlags", wintypes.DWORD),
-            ("szExeFile", wintypes.WCHAR * 260),
-        ]
-
-    kernel32 = ctypes.windll.kernel32
-    snap = kernel32.CreateToolhelp32Snapshot(th32cs_snapprocess, 0)
-    if snap == wintypes.HANDLE(-1).value:
-        return
-
-    children: Dict[int, List[int]] = {}
-    try:
-        entry = PROCESSENTRY32W(dwSize=ctypes.sizeof(PROCESSENTRY32W))
-        if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
-            while True:
-                children.setdefault(entry.th32ParentProcessID, []).append(entry.th32ProcessID)
-                if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
-                    break
-    finally:
-        kernel32.CloseHandle(snap)
-
-    tree: List[int] = []
-    stack = [root_pid]
-    seen = set()
-    while stack:
-        pid = stack.pop()
-        if pid in seen:
-            continue
-        seen.add(pid)
-        tree.append(pid)
-        stack.extend(children.get(pid, []))
-
-    for pid in reversed(tree):
-        handle = kernel32.OpenProcess(process_terminate, False, pid)
-        if handle:
-            try:
-                kernel32.TerminateProcess(handle, 1)
-            finally:
-                kernel32.CloseHandle(handle)
-
-
-def _kill_process_tree(proc: subprocess.Popen) -> None:
-    """Terminate a subprocess and all of its child processes cleanly."""
-    if proc.poll() is not None:
-        return
-    try:
-        if os.name == "nt":
-            res = subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=3,
-                check=False,
-            )
-            if res.returncode != 0:
-                _kill_windows_tree_kernel32(proc.pid)
-        else:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-    except (ProcessLookupError, subprocess.TimeoutExpired, OSError):
-        if os.name == "nt":
-            _kill_windows_tree_kernel32(proc.pid)
-    if proc.poll() is None:
-        try:
-            proc.kill()
-        except OSError:
-            pass
 
 
 def _list_workspace_files() -> List[str]:
@@ -261,7 +235,26 @@ def index() -> HTMLResponse:
     html_file = STATIC_DIR / "index.html"
     if not html_file.exists():
         return HTMLResponse("<h1>Static UI missing</h1>", status_code=500)
-    return HTMLResponse(html_file.read_text(encoding="utf-8"))
+    page_html = html_file.read_text(encoding="utf-8")
+    token_meta = f'<meta name="aivar-session-token" content="{html_lib.escape(SESSION_TOKEN, quote=True)}" />'
+    if '<meta name="aivar-session-token"' in page_html:
+        page_html = re.sub(
+            r'<meta\s+name="aivar-session-token"[^>]*>',
+            token_meta,
+            page_html,
+            count=1,
+        )
+    elif "</head>" in page_html:
+        page_html = page_html.replace("</head>", f"  {token_meta}\n</head>", 1)
+    else:
+        page_html = token_meta + page_html
+    return HTMLResponse(page_html, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/session-token")
+def get_session_token() -> Dict[str, str]:
+    """Return the per-process session token for same-origin UI API/EventSource/WS calls."""
+    return {"token": SESSION_TOKEN}
 
 
 @app.get("/api/health")
@@ -269,6 +262,7 @@ def health() -> Dict[str, Any]:
     return {
         "status": "ok",
         "api_key_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "git_available": bool(shutil.which("git")),
         "stages": [{"key": k, "title": t} for k, t in STAGE_ORDER],
     }
 
@@ -299,81 +293,39 @@ def get_diff() -> Dict[str, Any]:
         return {"diff": f"Diff unavailable: {exc}"}
 
 
+def _clear_workspace_sync() -> None:
+    """Synchronously remove all contents inside WORKSPACE_DIR and recreate it."""
+    ws = tools.WORKSPACE_DIR
+    if ws.exists():
+        for item in ws.iterdir():
+            if item.is_dir():
+                try:
+                    shutil.rmtree(item, onerror=tools._rm_readonly)
+                except Exception:
+                    shutil.rmtree(item, ignore_errors=True)
+            else:
+                item.unlink(missing_ok=True)
+    ws.mkdir(parents=True, exist_ok=True)
+
+
 @app.post("/api/undo")
 def undo_checkpoint() -> Dict[str, Any]:
+    _require_factory_idle()
     msg = tools.undo_last_checkpoint()
     return {"message": msg, "files": _list_workspace_files()}
 
 
 @app.post("/api/reset")
-def reset_workspace() -> Dict[str, Any]:
-    ws = tools.WORKSPACE_DIR
-    if ws.exists():
-        for item in ws.iterdir():
-            if item.is_dir():
-                shutil.rmtree(item, ignore_errors=True)
-            else:
-                item.unlink(missing_ok=True)
-    ws.mkdir(parents=True, exist_ok=True)
+async def reset_workspace() -> Dict[str, Any]:
+    _require_factory_idle()
+    await asyncio.to_thread(_clear_workspace_sync)
     return {"message": "Workspace reset cleanly.", "files": []}
-
-
-@app.post("/api/workspace/run")
-def run_workspace_command(req: WorkspaceRunRequest) -> Dict[str, Any]:
-    cmd = req.command.strip()
-    if not cmd:
-        raise HTTPException(status_code=400, detail="Command cannot be empty.")
-
-    # Require explicit confirmation from the UI
-    if not req.confirm_execution:
-        raise HTTPException(
-            status_code=403,
-            detail="Execution requires confirm_execution: true in the request body.",
-        )
-
-    blocked = _find_blocked_command_pattern(cmd)
-    if blocked:
-        raise HTTPException(
-            status_code=403,
-            detail=f"Security Error: Command blocked by denylist policy (matched `{blocked}`).",
-        )
-
-    tools.WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Build a scrubbed environment: strip all credential variables
-    safe_env = tools._make_safe_env()
-
-    try:
-        proc = subprocess.run(
-            cmd,
-            shell=True,
-            cwd=str(tools.WORKSPACE_DIR),
-            input=req.stdin_input,
-            timeout=10,
-            capture_output=True,
-            text=True,
-            env=safe_env,
-        )
-        return {
-            "exit_code": proc.returncode,
-            "stdout": proc.stdout,
-            "stderr": proc.stderr,
-        }
-    except subprocess.TimeoutExpired as exc:
-        out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        timeout_msg = "Error: Command timed out after 10 seconds."
-        combined_err = f"{timeout_msg}\n{err}".strip() if err else timeout_msg
-        return {
-            "exit_code": -1,
-            "stdout": out,
-            "stderr": combined_err,
-        }
 
 
 @app.post("/api/workspace/save")
 def save_workspace_file(req: WorkspaceSaveRequest) -> Dict[str, Any]:
     """Save a workspace file safely with extension allowlist, .factory protection, and checkpointing."""
+    _require_factory_idle()
     raw_path = req.path.strip()
     if not raw_path or raw_path.endswith(("/", "\\")):
         raise HTTPException(status_code=403, detail="Invalid file path.")
@@ -413,13 +365,7 @@ async def fix_workspace(req: WorkspaceFixRequest) -> Dict[str, Any]:
     if not req.error_output.strip():
         raise HTTPException(status_code=400, detail="Error output cannot be empty.")
 
-    with _SESSIONS_LOCK:
-        active_session = any(not s.get("done", False) for s in SESSIONS.values())
-    if active_session:
-        raise HTTPException(
-            status_code=409,
-            detail="A factory pipeline session is currently active.",
-        )
+    _require_factory_idle()
 
     if not _FIX_LOCK.acquire(blocking=False):
         raise HTTPException(
@@ -451,7 +397,11 @@ async def fix_workspace(req: WorkspaceFixRequest) -> Dict[str, Any]:
 async def terminal_websocket(websocket: WebSocket) -> None:
     """Interactive WebSocket terminal scoped to WORKSPACE_DIR with scrubbed env and 60s timeout."""
     origin = websocket.headers.get("origin")
-    if origin is not None and origin not in ALLOWED_ORIGINS:
+    if origin is not None and origin.strip().lower() not in ALLOWED_ORIGINS:
+        await websocket.close(code=1008)
+        return
+    token = (websocket.query_params.get("token") or "").strip()
+    if not token or not secrets.compare_digest(token, SESSION_TOKEN):
         await websocket.close(code=1008)
         return
 
@@ -497,7 +447,7 @@ async def terminal_websocket(websocket: WebSocket) -> None:
                             "type": "output",
                             "data": f"\n[Process timed out after {TERMINAL_TIMEOUT_SEC}s]\n",
                         })
-                        await asyncio.to_thread(_kill_process_tree, proc)
+                        await asyncio.to_thread(tools._kill_process_tree, proc)
         except asyncio.CancelledError:
             pass
 
@@ -559,6 +509,14 @@ async def terminal_websocket(websocket: WebSocket) -> None:
 
             msg_type = msg.get("type")
             if msg_type == "start":
+                if _is_factory_busy():
+                    await out_queue.put({
+                        "type": "output",
+                        "data": "Error: Cannot start terminal command while a factory pipeline or quick-fix is active.\n",
+                    })
+                    await out_queue.put({"type": "exit", "code": -1})
+                    continue
+
                 active = state["proc"]
                 if active is not None and active.poll() is None:
                     await out_queue.put({
@@ -628,13 +586,13 @@ async def terminal_websocket(websocket: WebSocket) -> None:
             elif msg_type == "stop":
                 proc = state["proc"]
                 if proc is not None and proc.poll() is None:
-                    await asyncio.to_thread(_kill_process_tree, proc)
+                    await asyncio.to_thread(tools._kill_process_tree, proc)
 
     finally:
         watcher_task.cancel()
         proc = state["proc"]
         if proc is not None and proc.poll() is None:
-            _kill_process_tree(proc)
+            tools._kill_process_tree(proc)
         enqueue(None)
         sender_task.cancel()
         await asyncio.gather(watcher_task, sender_task, return_exceptions=True)
@@ -642,68 +600,150 @@ async def terminal_websocket(websocket: WebSocket) -> None:
 
 @app.post("/api/factory/start")
 async def start_factory(req: FactoryRunRequest) -> Dict[str, Any]:
-    if not req.prompt.strip():
+    prompt_text = req.prompt.strip()
+    if not prompt_text:
         raise HTTPException(status_code=400, detail="Project prompt cannot be empty.")
+    if len(prompt_text) > MAX_PROMPT_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Project prompt exceeds {MAX_PROMPT_CHARS} character limit.",
+        )
     if not os.getenv("GEMINI_API_KEY", "").strip():
         raise HTTPException(status_code=400, detail="GEMINI_API_KEY is missing in .env")
 
-    if not req.iterate:
-        reset_workspace()
     session_id = str(uuid.uuid4())
     loop = asyncio.get_running_loop()
-    queue: asyncio.Queue = asyncio.Queue()
-    approval_event = threading.Event()
+    cmd_approval_event = threading.Event()
     spec_approval_event = threading.Event()
+    cancel_event = threading.Event()
+    history_lock = threading.Lock()
+    event_history: List[Dict[str, Any]] = []
+    subscribers: List[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = []
+
     session_state: Dict[str, Any] = {
-        "queue": queue,
         "loop": loop,
-        "approval_event": approval_event,
+        "prompt": prompt_text,
+        "iterate": req.iterate,
+        "pending_gate": None,  # None | "command" | "spec"
+        "cmd_approval_event": cmd_approval_event,
         "spec_approval_event": spec_approval_event,
-        "approved": False,
-        "spec_approved": None,  # None = pending, True = approved, False = cancelled
+        "cancel_event": cancel_event,
+        "cmd_approved": False,
+        "spec_approved": False,
+        "spec_gate_armed": False,
+        "history_lock": history_lock,
+        "event_history": event_history,
+        "next_index": 0,
+        "subscribers": subscribers,
         "done": False,
     }
-    with _SESSIONS_LOCK:
-        SESSIONS[session_id] = session_state
-    _prune_completed_sessions()
 
     def push_event(payload: Dict[str, Any]) -> None:
-        loop.call_soon_threadsafe(queue.put_nowait, payload)
+        if payload.get("type") == "spec_approval_required":
+            spec_approval_event.clear()
+            session_state["spec_approved"] = False
+            session_state["pending_gate"] = "spec"
+            session_state["spec_gate_armed"] = True
+        with history_lock:
+            seq = session_state["next_index"]
+            session_state["next_index"] += 1
+            entry = {**payload, "event_index": seq}
+            event_history.append(entry)
+            if len(event_history) > MAX_EVENT_HISTORY:
+                del event_history[:-MAX_EVENT_HISTORY]
+            subs_snapshot = list(subscribers)
+        for sub_loop, sub_queue in subs_snapshot:
+            try:
+                sub_loop.call_soon_threadsafe(sub_queue.put_nowait, entry)
+            except RuntimeError:
+                pass
+
+    session_state["push_event"] = push_event
+
+    with _SESSIONS_LOCK:
+        if any(not s.get("done", False) for s in SESSIONS.values()) or _FIX_LOCK.locked():
+            raise HTTPException(
+                status_code=409,
+                detail="A factory pipeline or quick-fix session is currently active.",
+            )
+        SESSIONS[session_id] = session_state
+
+    if not req.iterate:
+        try:
+            await asyncio.to_thread(_clear_workspace_sync)
+        except Exception:
+            with _SESSIONS_LOCK:
+                SESSIONS.pop(session_id, None)
+            raise
+
+    _prune_completed_sessions()
 
     def confirm_fn(command: str) -> bool:
+        if cancel_event.is_set():
+            return False
         if req.auto_approve_tests:
             push_event({"type": "auto_approved", "command": command})
             return True
-        approval_event.clear()
-        session_state["approved"] = False
-        push_event({"type": "approval_required", "command": command})
-        approval_event.wait(timeout=300)
-        return bool(session_state["approved"])
+        cmd_approval_event.clear()
+        session_state["cmd_approved"] = False
+        session_state["pending_gate"] = "command"
+        push_event({"type": "approval_required", "command": command, "gate": "command"})
+        signaled = cmd_approval_event.wait(timeout=COMMAND_APPROVAL_TIMEOUT_SEC)
+        if cancel_event.is_set():
+            session_state["pending_gate"] = None
+            return False
+        if not signaled:
+            session_state["pending_gate"] = None
+            push_event({
+                "type": "approval_timeout",
+                "gate": "command",
+                "command": command,
+                "timeout_sec": COMMAND_APPROVAL_TIMEOUT_SEC,
+            })
+            return False
+        return bool(session_state["cmd_approved"])
 
     def spec_approval_fn() -> bool:
         """Block until the user approves or cancels the spec via the UI."""
-        spec_approval_event.clear()
-        session_state["spec_approved"] = None
-        # The pipeline emits spec_approval_required right before calling this fn,
-        # but we emit here too so the UI is guaranteed to see it.
-        push_event({
-            "type": "spec_approval_required",
-            "session_id": session_id,
-            "message": "Specs are ready for review. Approve to continue to Stage 3 or cancel.",
-        })
-        spec_approval_event.wait(timeout=3600)  # 1h to review
+        if cancel_event.is_set():
+            return False
+        if not session_state.get("spec_gate_armed"):
+            spec_approval_event.clear()
+            session_state["spec_approved"] = False
+            session_state["pending_gate"] = "spec"
+            session_state["spec_gate_armed"] = True
+            push_event({
+                "type": "spec_approval_required",
+                "session_id": session_id,
+                "gate": "spec",
+                "message": "Specs are ready for review. Approve to continue to Stage 3 or cancel.",
+            })
+        signaled = spec_approval_event.wait(timeout=SPEC_APPROVAL_TIMEOUT_SEC)
+        session_state["spec_gate_armed"] = False
+        if cancel_event.is_set():
+            session_state["pending_gate"] = None
+            return False
+        if not signaled:
+            session_state["pending_gate"] = None
+            push_event({
+                "type": "approval_timeout",
+                "gate": "spec",
+                "timeout_sec": SPEC_APPROVAL_TIMEOUT_SEC,
+            })
+            return False
         return bool(session_state["spec_approved"])
 
     def worker() -> None:
         try:
             run_software_factory(
-                user_request=req.prompt.strip(),
+                user_request=prompt_text,
                 on_event=push_event,
                 confirm_fn=confirm_fn,
                 auto_approve_tests=req.auto_approve_tests,
                 iterate=req.iterate,
                 pause_after_spec=req.pause_after_spec,
                 spec_approval_fn=spec_approval_fn if (req.pause_after_spec and not req.iterate) else None,
+                cancel_event=cancel_event,
             )
         except Exception as exc:
             push_event({"type": "pipeline_error", "failed_stage": "Runtime", "error": str(exc)})
@@ -716,41 +756,127 @@ async def start_factory(req: FactoryRunRequest) -> Dict[str, Any]:
     return {"session_id": session_id}
 
 
-@app.post("/api/factory/approve/{session_id}")
-def approve_command(session_id: str, decision: ApprovalDecision) -> Dict[str, Any]:
-    session = SESSIONS.get(session_id)
+@app.get("/api/factory/active")
+def get_active_factory() -> Dict[str, Any]:
+    """Return the currently active factory pipeline session, if any."""
+    with _SESSIONS_LOCK:
+        for sid, state in SESSIONS.items():
+            if not state.get("done", False):
+                return {
+                    "active": True,
+                    "session_id": sid,
+                    "prompt": state.get("prompt", ""),
+                    "iterate": bool(state.get("iterate", False)),
+                    "pending_gate": state.get("pending_gate"),
+                    "last_event_index": state.get("next_index", 0) - 1,
+                }
+    return {"active": False, "session_id": None}
+
+
+@app.post("/api/factory/stop/{session_id}")
+def stop_factory(session_id: str) -> Dict[str, Any]:
+    """Cooperatively cancel an active factory pipeline session."""
+    with _SESSIONS_LOCK:
+        session = SESSIONS.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    # Check which event is pending: spec approval takes precedence
-    # (spec_approved is None when waiting, non-None when already resolved)
-    if session.get("spec_approved") is None and "spec_approval_event" in session:
+    if session.get("done", False):
+        return {"ok": True, "stopping": False, "already_done": True, "session_id": session_id}
+
+    cancel_ev: Optional[threading.Event] = session.get("cancel_event")
+    if cancel_ev is not None:
+        cancel_ev.set()
+    session["cmd_approved"] = False
+    session["spec_approved"] = False
+    session["pending_gate"] = None
+    if "cmd_approval_event" in session:
+        session["cmd_approval_event"].set()
+    if "spec_approval_event" in session:
+        session["spec_approval_event"].set()
+    push_fn = session.get("push_event")
+    if push_fn:
+        push_fn({"type": "pipeline_stopping", "session_id": session_id})
+    return {"ok": True, "stopping": True, "session_id": session_id}
+
+
+@app.post("/api/factory/approve/{session_id}")
+def approve_command(session_id: str, decision: ApprovalDecision) -> Dict[str, Any]:
+    with _SESSIONS_LOCK:
+        session = SESSIONS.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    gate = session.get("pending_gate")
+    if gate == "spec":
         session["spec_approved"] = decision.approved
+        session["pending_gate"] = None
         session["spec_approval_event"].set()
         return {"ok": True, "approved": decision.approved, "gate": "spec"}
 
-    # Fall back to command approval
-    session["approved"] = decision.approved
-    session["approval_event"].set()
-    return {"ok": True, "approved": decision.approved, "gate": "command"}
+    if gate == "command":
+        session["cmd_approved"] = decision.approved
+        session["pending_gate"] = None
+        session["cmd_approval_event"].set()
+        return {"ok": True, "approved": decision.approved, "gate": "command"}
+
+    raise HTTPException(status_code=409, detail="No approval gate is currently pending.")
 
 
 @app.get("/api/factory/stream/{session_id}")
-async def stream_factory(session_id: str) -> StreamingResponse:
-    session = SESSIONS.get(session_id)
+async def stream_factory(session_id: str, token: str = "", last_index: int = -1) -> StreamingResponse:
+    if not token or not secrets.compare_digest(token.strip(), SESSION_TOKEN):
+        raise HTTPException(status_code=403, detail="Forbidden: Missing or invalid session token.")
+    with _SESSIONS_LOCK:
+        session = SESSIONS.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    queue: asyncio.Queue = session["queue"]
+
+    loop = asyncio.get_running_loop()
+    sub_queue: asyncio.Queue = asyncio.Queue()
+    history_lock: threading.Lock = session["history_lock"]
+    subscribers: List[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = session["subscribers"]
+    sub_entry = (loop, sub_queue)
+
+    with history_lock:
+        replay = [
+            ev for ev in session["event_history"]
+            if ev.get("event_index", -1) > last_index
+        ]
+        already_done = bool(session.get("done", False))
+        if not already_done:
+            subscribers.append(sub_entry)
 
     async def event_generator():
-        while True:
-            try:
-                item = await asyncio.wait_for(queue.get(), timeout=1.0)
-                yield f"data: {json.dumps(item)}\n\n"
+        sent_up_to = last_index
+        try:
+            for item in replay:
+                idx = item.get("event_index", -1)
+                if idx > sent_up_to:
+                    sent_up_to = idx
+                yield f"id: {idx}\ndata: {json.dumps(item)}\n\n"
                 if item.get("type") == "stream_close":
-                    break
-            except asyncio.TimeoutError:
-                yield ": ping\n\n"
+                    return
+
+            if already_done:
+                return
+
+            while True:
+                try:
+                    item = await asyncio.wait_for(sub_queue.get(), timeout=1.0)
+                    idx = item.get("event_index", -1)
+                    if idx <= sent_up_to:
+                        continue
+                    sent_up_to = idx
+                    yield f"id: {idx}\ndata: {json.dumps(item)}\n\n"
+                    if item.get("type") == "stream_close":
+                        break
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            with history_lock:
+                if sub_entry in subscribers:
+                    subscribers.remove(sub_entry)
 
     return StreamingResponse(
         event_generator(),

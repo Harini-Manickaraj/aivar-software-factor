@@ -1,1821 +1,219 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AIVAR Agentic Software Factory</title>
-  <style>
-    :root {
-      --bg: #F8FAFC;
-      --surface: #FFFFFF;
-      --surface-soft: #F8FAFC;
-      --border: #CBD5E1;
-      --navy: #0F172A;
-      --navy-accent: #1E3A8A;
-      --navy-soft: #EFF6FF;
-      --text: #334155;
-      --muted: #64748B;
-      --green: #059669;
-      --green-soft: #ECFDF5;
-      --red: #DC2626;
-      --red-soft: #FEF2F2;
-      --amber: #D97706;
-      --amber-soft: #FFFBEB;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      height: 100vh;
-      display: flex;
-      flex-direction: column;
-      -webkit-font-smoothing: antialiased;
-    }
-    header {
-      padding: 12px 20px;
-      background: var(--navy);
-      color: #FFFFFF;
-      border-bottom: 1px solid #1E293B;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    header h1 {
-      margin: 0;
-      font-size: 1.05rem;
-      font-weight: 700;
-      letter-spacing: 0.2px;
-      color: #FFFFFF;
-    }
-    .header-actions {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-    header button {
-      background: rgba(255, 255, 255, 0.1);
-      color: #FFFFFF;
-      border: 1px solid rgba(255, 255, 255, 0.25);
-    }
-    header button:hover {
-      background: rgba(255, 255, 255, 0.2);
-      border-color: #FFFFFF;
-    }
-    .badge {
-      padding: 4px 12px;
-      border-radius: 999px;
-      font-size: 0.76rem;
-      font-weight: 600;
-      background: var(--navy-accent);
-      color: #FFFFFF;
-      border: 1px solid rgba(255, 255, 255, 0.2);
-    }
-    .badge.running {
-      background: var(--amber-soft);
-      color: #92400E;
-      border-color: var(--amber);
-    }
-    .badge.done {
-      background: var(--green-soft);
-      color: var(--green);
-      border-color: var(--green);
-    }
-    .badge.error {
-      background: var(--red-soft);
-      color: var(--red);
-      border-color: var(--red);
-    }
-
-    .pipeline-bar {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 10px;
-      padding: 12px 20px;
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-    }
-    .stage-pill {
-      background: var(--surface-soft);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 12px;
-      font-size: 0.78rem;
-      transition: all 0.2s ease;
-    }
-    .stage-pill.active {
-      background: var(--navy-accent);
-      border-color: var(--navy);
-      color: #FFFFFF;
-      box-shadow: 0 2px 6px rgba(30, 58, 138, 0.22);
-    }
-    .stage-pill.active .stage-title {
-      color: #FFFFFF;
-    }
-    .stage-pill.active .stage-meta {
-      color: #DBEAFE;
-    }
-    .stage-pill.pass {
-      background: var(--green-soft);
-      border-color: var(--green);
-    }
-    .stage-pill.pass .stage-title {
-      color: var(--green);
-    }
-    .stage-pill.pass .stage-meta {
-      color: #047857;
-    }
-    .stage-pill.fail {
-      background: var(--red-soft);
-      border-color: var(--red);
-    }
-    .stage-pill.fail .stage-title {
-      color: var(--red);
-    }
-    .stage-pill.fail .stage-meta {
-      color: #B91C1C;
-    }
-    .stage-pill.skipped {
-      background: #F1F5F9;
-      border-color: var(--border);
-    }
-    .stage-pill.skipped .stage-title {
-      color: var(--text);
-    }
-    .stage-pill.skipped .stage-meta {
-      color: var(--muted);
-    }
-    .stage-title {
-      font-weight: 700;
-      color: var(--navy);
-      margin-bottom: 3px;
-    }
-    .stage-meta {
-      color: var(--muted);
-      font-size: 0.72rem;
-    }
-
-    .main {
-      flex: 1;
-      display: grid;
-      grid-template-columns: 44% 56%;
-      min-height: 0;
-    }
-    .left, .right {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      padding: 14px 16px;
-      gap: 10px;
-      background: var(--bg);
-    }
-    .left {
-      border-right: 1px solid var(--border);
-    }
-    .section-label {
-      font-size: 0.72rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--navy);
-    }
-    .spec-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .spec-actions {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      position: relative;
-    }
-    .examples-dropdown {
-      position: relative;
-      display: inline-block;
-    }
-    .examples-menu {
-      position: absolute;
-      top: calc(100% + 4px);
-      right: 0;
-      min-width: 230px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
-      padding: 4px;
-      z-index: 30;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .examples-menu[hidden] {
-      display: none;
-    }
-    .examples-menu button {
-      width: 100%;
-      text-align: left;
-      border: none;
-      background: transparent;
-      padding: 7px 10px;
-      font-size: 0.78rem;
-      border-radius: 6px;
-    }
-    .examples-menu button:hover {
-      background: var(--navy-soft);
-      color: var(--navy-accent);
-    }
-    button {
-      background: var(--surface);
-      color: var(--navy);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 6px 11px;
-      font-size: 0.8rem;
-      font-weight: 500;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    button:hover {
-      border-color: var(--navy-accent);
-      background: var(--navy-soft);
-    }
-    button.primary {
-      background: var(--navy-accent);
-      border-color: var(--navy-accent);
-      color: #FFFFFF;
-      font-weight: 600;
-    }
-    button.primary:hover:not(:disabled) {
-      background: var(--navy);
-      border-color: var(--navy);
-    }
-    button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-    textarea {
-      width: 100%;
-      height: 72px;
-      background: var(--surface);
-      color: var(--navy);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 11px;
-      font-family: inherit;
-      font-size: 0.85rem;
-      line-height: 1.4;
-      resize: none;
-    }
-    textarea:focus, input[type="text"]:focus {
-      outline: none;
-      border-color: var(--navy-accent);
-      box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.12);
-    }
-    .controls {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .checkbox-label {
-      font-size: 0.8rem;
-      color: var(--text);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      cursor: pointer;
-    }
-    .feed {
-      flex: 1;
-      overflow-y: auto;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      font-size: 0.82rem;
-    }
-    .event-card {
-      background: var(--surface-soft);
-      border: 1px solid var(--border);
-      border-left: 3px solid var(--navy-accent);
-      padding: 8px 10px;
-      border-radius: 6px;
-      color: var(--text);
-    }
-    .event-card.stage {
-      background: var(--navy-soft);
-      border-left-color: var(--navy);
-      color: var(--navy);
-      font-weight: 600;
-    }
-    .event-card.pass {
-      background: var(--green-soft);
-      border-color: #A7F3D0;
-      border-left: 3px solid var(--green);
-      color: #065F46;
-    }
-    .event-card.err {
-      background: var(--red-soft);
-      border-color: #FECACA;
-      border-left: 3px solid var(--red);
-      color: var(--red);
-    }
-    .approval-box {
-      background: var(--amber-soft);
-      border: 1px solid var(--amber);
-      color: #78350F;
-      padding: 10px;
-      border-radius: 8px;
-    }
-    .ide-workbench {
-      flex: 1;
-      min-height: 220px;
-      display: flex;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      overflow: hidden;
-    }
-    .file-explorer {
-      width: 205px;
-      min-width: 180px;
-      flex-shrink: 0;
-      background: var(--surface-soft);
-      border-right: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-    }
-    .file-explorer.collapsed {
-      display: none;
-    }
-    .explorer-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 8px 10px;
-      border-bottom: 1px solid var(--border);
-      background: #F1F5F9;
-    }
-    .explorer-title {
-      font-size: 0.68rem;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .explorer-close-btn {
-      display: none;
-      padding: 2px 6px;
-      font-size: 0.72rem;
-      line-height: 1.1;
-    }
-    .file-tree {
-      flex: 1;
-      overflow-y: auto;
-      padding: 6px 4px;
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-    }
-    .tree-empty {
-      padding: 10px 8px;
-      font-size: 0.75rem;
-      color: var(--muted);
-    }
-    .tree-folder-btn {
-      width: 100%;
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      padding: 4px 6px;
-      border: none;
-      border-radius: 4px;
-      background: transparent;
-      color: var(--navy);
-      font-size: 0.76rem;
-      font-weight: 600;
-      text-align: left;
-    }
-    .tree-folder-btn:hover {
-      background: #E2E8F0;
-      border-color: transparent;
-    }
-    .tree-chevron {
-      width: 10px;
-      font-size: 0.65rem;
-      color: var(--muted);
-      text-align: center;
-      flex-shrink: 0;
-    }
-    .tree-ro-pill {
-      margin-left: auto;
-      font-size: 0.64rem;
-      font-weight: 600;
-      padding: 1px 5px;
-      border-radius: 999px;
-      background: #E2E8F0;
-      color: #475569;
-      flex-shrink: 0;
-    }
-    .tree-children {
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-    }
-    .tree-children[hidden] {
-      display: none;
-    }
-    .tree-file-btn {
-      width: 100%;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 8px;
-      border: none;
-      border-radius: 4px;
-      background: transparent;
-      color: var(--text);
-      font-size: 0.77rem;
-      font-weight: 500;
-      text-align: left;
-      min-width: 0;
-    }
-    .tree-file-btn:hover {
-      background: var(--navy-soft);
-      color: var(--navy-accent);
-      border-color: transparent;
-    }
-    .tree-file-btn.active {
-      background: var(--navy-accent);
-      color: #FFFFFF;
-      font-weight: 600;
-    }
-    .tree-file-name {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      flex: 1;
-      min-width: 0;
-    }
-    .file-icon {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.62rem;
-      font-weight: 700;
-      padding: 1px 4px;
-      border-radius: 3px;
-      background: #E2E8F0;
-      color: #334155;
-      flex-shrink: 0;
-      text-transform: uppercase;
-    }
-    .file-icon.py { background: #DBEAFE; color: #1E40AF; }
-    .file-icon.test { background: #D1FAE5; color: #065F46; }
-    .file-icon.md { background: #EDE9FE; color: #5B21B6; }
-    .file-icon.html { background: #FFEDD5; color: #9A3412; }
-    .file-icon.js { background: #FEF3C7; color: #92400E; }
-    .file-icon.json { background: #E0F2FE; color: #075985; }
-    .file-icon.spec { background: #F1F5F9; color: #475569; }
-    .tree-file-btn.active .file-icon {
-      background: rgba(255, 255, 255, 0.22);
-      color: #FFFFFF;
-    }
-    .dirty-dot {
-      color: var(--amber);
-      font-size: 0.72rem;
-      line-height: 1;
-      flex-shrink: 0;
-    }
-    .tree-file-btn.active .dirty-dot {
-      color: #FCD34D;
-    }
-    .editor-pane {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      background: var(--surface);
-    }
-    .editor-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      padding: 7px 10px;
-      border-bottom: 1px solid var(--border);
-      background: var(--surface-soft);
-      flex-wrap: wrap;
-    }
-    .editor-breadcrumb-wrap {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
-      flex: 1;
-    }
-    .explorer-toggle-btn {
-      padding: 3px 8px;
-      font-size: 0.74rem;
-      flex-shrink: 0;
-    }
-    .editor-breadcrumb {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.76rem;
-      color: var(--navy);
-      font-weight: 600;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .editor-breadcrumb .crumb-muted {
-      color: var(--muted);
-      font-weight: 500;
-    }
-    .editor-actions {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-    .diff-toggle-btn.active {
-      background: var(--navy-accent);
-      border-color: var(--navy-accent);
-      color: #FFFFFF;
-    }
-    .spec-badge {
-      padding: 3px 8px;
-      border-radius: 999px;
-      font-size: 0.72rem;
-      font-weight: 600;
-      background: #F1F5F9;
-      color: var(--muted);
-      border: 1px solid var(--border);
-      white-space: nowrap;
-    }
-    .spec-badge[hidden] {
-      display: none;
-    }
-    .save-status {
-      font-size: 0.74rem;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .save-status .ok {
-      color: var(--green);
-    }
-    .save-status .err {
-      color: var(--red);
-    }
-    textarea#viewer {
-      flex: 1;
-      height: auto;
-      min-height: 0;
-      width: 100%;
-      margin: 0;
-      overflow: auto;
-      background: var(--surface);
-      color: var(--navy);
-      border: none;
-      border-radius: 0;
-      padding: 12px 14px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.8rem;
-      line-height: 1.5;
-      tab-size: 4;
-      white-space: pre;
-      resize: none;
-    }
-    textarea#viewer:focus {
-      outline: none;
-      box-shadow: none;
-    }
-    textarea#viewer[readonly] {
-      background: var(--surface-soft);
-      color: var(--text);
-      white-space: pre-wrap;
-    }
-
-    .runner-panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .runner-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .runner-quick {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    .runner-status {
-      font-size: 0.74rem;
-      font-weight: 600;
-      color: var(--muted);
-    }
-    .runner-status.ok {
-      color: var(--green);
-    }
-    .runner-status.fail {
-      color: var(--red);
-    }
-    .runner-cmd-row {
-      display: flex;
-      gap: 6px;
-    }
-    .action-buttons {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    .runner-cmd-row input[type="text"] {
-      flex: 1;
-      background: var(--surface-soft);
-      color: var(--navy);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 6px 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.8rem;
-    }
-    .runner-meta {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .test-badge {
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-size: 0.74rem;
-      font-weight: 600;
-      border: 1px solid transparent;
-      white-space: nowrap;
-    }
-    .test-badge[hidden], .ai-fix-btn[hidden] {
-      display: none;
-    }
-    .test-badge.pass {
-      background: var(--green-soft);
-      color: var(--green);
-      border-color: var(--green);
-    }
-    .test-badge.fail {
-      background: var(--red-soft);
-      color: var(--red);
-      border-color: var(--red);
-    }
-    .ai-fix-btn {
-      background: var(--amber-soft);
-      color: #92400E;
-      border-color: var(--amber);
-      font-weight: 600;
-    }
-    .ai-fix-btn:hover:not(:disabled) {
-      background: #FEF3C7;
-      border-color: #B45309;
-    }
-    .terminal-console {
-      display: flex;
-      flex-direction: column;
-      background: #0F172A;
-      border: 1px solid #1E293B;
-      border-radius: 6px;
-      overflow: hidden;
-    }
-    pre#cmdOutput {
-      margin: 0;
-      min-height: 110px;
-      max-height: 170px;
-      overflow: auto;
-      background: #0F172A;
-      color: #E2E8F0;
-      padding: 8px 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.76rem;
-      line-height: 1.45;
-      white-space: pre-wrap;
-    }
-    .terminal-stdin-bar {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 5px 10px;
-      background: #1E293B;
-      border-top: 1px solid #334155;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.78rem;
-    }
-    .terminal-prompt-glyph {
-      color: #38BDF8;
-      font-weight: 700;
-      user-select: none;
-    }
-    .terminal-stdin-bar input[type="text"] {
-      flex: 1;
-      background: transparent;
-      color: #F8FAFC;
-      border: none;
-      outline: none;
-      font-family: inherit;
-      font-size: inherit;
-      padding: 2px 0;
-    }
-    .terminal-stdin-bar input[type="text"]::placeholder {
-      color: #94A3B8;
-    }
-    .terminal-stdin-bar input[type="text"]:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-    @media (max-width: 960px) {
-      .main {
-        grid-template-columns: 1fr;
-        overflow-y: auto;
-      }
-      .left {
-        border-right: none;
-        border-bottom: 1px solid var(--border);
-      }
-      .pipeline-bar {
-        grid-template-columns: repeat(2, 1fr);
-      }
-      .ide-workbench {
-        flex-direction: column;
-        min-height: 320px;
-      }
-      .file-explorer {
-        width: 100%;
-        min-width: 0;
-        max-height: 165px;
-        border-right: none;
-        border-bottom: 1px solid var(--border);
-      }
-      .explorer-close-btn {
-        display: inline-flex;
-      }
-    }
-  </style>
+  <meta name="aivar-session-token" content="" />
+  <meta name="aivar-client-api" content="apiFetch" />
+  <title>AIVAR Software Factory</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23007acc'/%3E%3Cpath d='M9 22L16 8l7 14h-3.2l-1.4-3h-4.8l-1.4 3H9zm5.8-5.8h2.4L16 13.4l-1.2 2.8z' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/app.css" />
+  <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header>
-    <h1>AIVAR Agentic Software Factory — 5-Stage SDLC Workbench</h1>
-    <div class="header-actions">
+  <header class="title-bar">
+    <div class="title-brand">
+      <span class="brand-mark" aria-hidden="true">&#9670;</span>
+      <h1>AIVAR Software Factory</h1>
+      <div class="health-badges">
+        <span id="healthApiKey" class="health-pill" title="Gemini API Key Status">API Key …</span>
+        <span id="healthGit" class="health-pill" title="Git Availability Status">Git …</span>
+      </div>
+    </div>
+
+    <div class="stage-strip" aria-label="SDLC Pipeline Stages">
+      <div id="pill-analyst" class="stage-pill"><span class="stage-title">1. Analyst</span><span class="stage-meta">Pending</span></div>
+      <div id="pill-architect" class="stage-pill"><span class="stage-title">2. Architect</span><span class="stage-meta">Pending</span></div>
+      <div id="pill-developer" class="stage-pill"><span class="stage-title">3. Developer</span><span class="stage-meta">Pending</span></div>
+      <div id="pill-qa_debugger" class="stage-pill"><span class="stage-title">4. QA</span><span class="stage-meta">Pending</span></div>
+      <div id="pill-writer" class="stage-pill"><span class="stage-title">5. Writer</span><span class="stage-meta">Pending</span></div>
+    </div>
+
+    <div class="title-actions">
       <span id="statusBadge" class="badge">Ready</span>
-      <button onclick="undoLast()">Undo Checkpoint</button>
-      <button onclick="resetWorkspace()">Reset Workspace</button>
+      <button type="button" id="undoBtn" class="title-btn">Undo</button>
+      <button type="button" id="resetBtn" class="title-btn">Reset</button>
+      <button type="button" id="togglePromptDrawerBtn" class="title-btn" aria-expanded="true" aria-controls="rightDrawer">AI Prompt</button>
     </div>
   </header>
 
-  <section class="pipeline-bar">
-    <div id="pill-analyst" class="stage-pill"><div class="stage-title">1. Product Analyst</div><div class="stage-meta">01_requirements.md</div></div>
-    <div id="pill-architect" class="stage-pill"><div class="stage-title">2. System Architect</div><div class="stage-meta">02_architecture.md</div></div>
-    <div id="pill-developer" class="stage-pill"><div class="stage-title">3. Senior Developer</div><div class="stage-meta">Source Modules</div></div>
-    <div id="pill-qa_debugger" class="stage-pill"><div class="stage-title">4. QA &amp; Debugger</div><div class="stage-meta">Tests + Self-Heal</div></div>
-    <div id="pill-writer" class="stage-pill"><div class="stage-title">5. Technical Writer</div><div class="stage-meta">README.md</div></div>
-  </section>
+  <div class="ide-shell">
+    <nav class="activity-bar" aria-label="Activity Bar">
+      <button type="button" id="actExplorer" class="activity-btn active" data-activity="explorer" aria-pressed="true" title="Explorer">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h6l2 2h10v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6z"/></svg>
+        <span class="sr-only">Explorer</span>
+      </button>
+      <button type="button" id="actPipeline" class="activity-btn" data-activity="pipeline" aria-pressed="false" title="Pipeline Activity">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        <span class="sr-only">Pipeline</span>
+      </button>
+      <button type="button" id="actCheckpoints" class="activity-btn" data-activity="checkpoints" aria-pressed="false" title="Checkpoints &amp; Diff">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.5 8.5L15.5 15.5"/><circle cx="18" cy="6" r="3"/><path d="M18 9v6"/></svg>
+        <span class="sr-only">Checkpoints</span>
+      </button>
+      <button type="button" id="actRunTests" class="activity-btn" data-activity="tests" aria-pressed="false" title="Run Tests (unittest)">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v5l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg>
+        <span class="sr-only">Run Tests</span>
+      </button>
+    </nav>
 
-  <main class="main">
-    <section class="left">
-      <div class="spec-header">
-        <div class="section-label">Project Specification</div>
+    <aside id="leftSidebar" class="left-sidebar" aria-label="Workspace Sidebar">
+      <div class="sidebar-section explorer-section">
+        <div class="sidebar-header">
+          <span class="sidebar-title">Explorer</span>
+          <div class="sidebar-actions">
+            <button type="button" id="newFileBtn" class="icon-text-btn" title="Create new file in workspace">+ New File</button>
+          </div>
+        </div>
+        <div id="newFileRow" class="new-file-row" hidden>
+          <input id="newFileInput" type="text" placeholder="e.g. main.py or docs/guide.md" aria-label="New workspace file path" />
+          <div class="new-file-btns">
+            <button type="button" id="newFileConfirmBtn" class="btn-primary btn-xs">Create</button>
+            <button type="button" id="newFileCancelBtn" class="btn-xs">Cancel</button>
+          </div>
+          <div id="newFileError" class="new-file-error" role="alert"></div>
+        </div>
+        <div id="fileTree" class="file-tree">
+          <div class="tree-empty">No workspace files yet.</div>
+        </div>
+      </div>
+
+      <div id="stagesDrawer" class="stages-drawer">
+        <button type="button" id="stagesDrawerToggle" class="drawer-toggle" aria-expanded="true" aria-controls="stagesDrawerList">
+          <span class="drawer-chevron" aria-hidden="true">&#9662;</span>
+          <span>Pipeline Stages</span>
+        </button>
+        <div id="stagesDrawerList" class="stages-drawer-list">
+          <div id="drawer-analyst" class="drawer-stage-row"><span class="drawer-stage-name">1. Product Analyst</span><span class="drawer-stage-meta">Pending</span></div>
+          <div id="drawer-architect" class="drawer-stage-row"><span class="drawer-stage-name">2. System Architect</span><span class="drawer-stage-meta">Pending</span></div>
+          <div id="drawer-developer" class="drawer-stage-row"><span class="drawer-stage-name">3. Senior Developer</span><span class="drawer-stage-meta">Pending</span></div>
+          <div id="drawer-qa_debugger" class="drawer-stage-row"><span class="drawer-stage-name">4. QA &amp; Debugger</span><span class="drawer-stage-meta">Pending</span></div>
+          <div id="drawer-writer" class="drawer-stage-row"><span class="drawer-stage-name">5. Technical Writer</span><span class="drawer-stage-meta">Pending</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <div id="sidebarResizer" class="resizer-vertical" role="separator" aria-orientation="vertical" aria-label="Resize Explorer Sidebar" tabindex="0"></div>
+
+    <section class="center-pane" aria-label="Editor and Output Workspace">
+      <div class="editor-pane">
+        <div id="editorTabs" class="editor-tabs" role="tablist" aria-label="Open Files"></div>
+        <div class="editor-toolbar">
+          <div id="editorBreadcrumb" class="editor-breadcrumb"><span class="crumb-muted">workspace</span></div>
+          <div class="editor-actions">
+            <span id="specReadOnlyBadge" class="spec-badge" hidden>Spec (Read-Only)</span>
+            <button type="button" id="unlockTestBtn" class="btn-xs" hidden>Unlock Test File</button>
+            <span id="saveStatus" class="save-status"></span>
+            <button type="button" id="saveFileBtn" class="btn-xs" disabled>Save (Ctrl+S)</button>
+          </div>
+        </div>
+        <div class="editor-surface">
+          <pre id="lineGutter" class="line-gutter" aria-hidden="true">1</pre>
+          <textarea id="viewer" spellcheck="false" readonly aria-label="Code Editor">No workspace artifacts yet. Select an example or enter a prompt to launch the 5-stage SDLC pipeline.</textarea>
+        </div>
+      </div>
+
+      <div id="bottomResizer" class="resizer-horizontal" role="separator" aria-orientation="horizontal" aria-label="Resize Bottom Panel" tabindex="0"></div>
+
+      <section id="bottomPanel" class="bottom-panel" aria-label="Terminal, Activity, and Diff Panel">
+        <div class="panel-tab-bar" role="tablist" aria-label="Output Views">
+          <button type="button" id="tabTerminal" class="panel-tab active" role="tab" aria-selected="true" aria-controls="panelTerminal">TERMINAL</button>
+          <button type="button" id="tabActivity" class="panel-tab" role="tab" aria-selected="false" aria-controls="panelActivity">PIPELINE ACTIVITY <span id="activityCountBadge" class="tab-count" hidden>0</span></button>
+          <button type="button" id="tabDiff" class="panel-tab" role="tab" aria-selected="false" aria-controls="panelDiff">DIFF</button>
+        </div>
+
+        <div id="panelTerminal" class="panel-body" role="tabpanel" aria-labelledby="tabTerminal">
+          <div class="terminal-toolbar">
+            <div class="runner-quick">
+              <button type="button" id="runTestsBtn" class="btn-xs">Run Tests (unittest)</button>
+              <button type="button" id="runAppBtn" class="btn-xs">Run App</button>
+              <button type="button" id="termStopBtn" class="btn-xs" disabled>Stop</button>
+              <button type="button" id="termClearBtn" class="btn-xs">Clear</button>
+            </div>
+            <div class="runner-meta">
+              <span id="testBadge" class="test-badge" hidden></span>
+              <button type="button" id="askAiFixBtn" class="ai-fix-btn btn-xs" hidden>Ask AI to Fix</button>
+              <span id="cmdStatus" class="runner-status">Idle</span>
+            </div>
+          </div>
+          <div class="runner-cmd-row">
+            <input id="cmdInput" type="text" placeholder="Enter command to run in workspace/ (e.g., python -u main.py)" aria-label="Terminal command" />
+            <button type="button" id="cmdRunBtn" class="btn-primary btn-xs">Run</button>
+          </div>
+          <div class="terminal-console">
+            <pre id="cmdOutput">Ready. Click Run Tests, Run App, or enter a command above to run inside workspace/.</pre>
+            <div class="terminal-stdin-bar">
+              <span class="terminal-prompt-glyph" aria-hidden="true">&gt;</span>
+              <input id="termStdinInput" type="text" placeholder="Type stdin input and press Enter..." aria-label="Process stdin input" disabled />
+            </div>
+          </div>
+        </div>
+
+        <div id="panelActivity" class="panel-body" role="tabpanel" aria-labelledby="tabActivity" hidden>
+          <div id="feed" class="feed"></div>
+        </div>
+
+        <div id="panelDiff" class="panel-body" role="tabpanel" aria-labelledby="tabDiff" hidden>
+          <div class="diff-toolbar">
+            <span id="diffFileInfo" class="diff-info">Last Checkpoint Diff</span>
+            <button type="button" id="diffRefreshBtn" class="btn-xs">Refresh Diff</button>
+          </div>
+          <div id="diffViewer" class="diff-viewer">No checkpoint diff available yet.</div>
+        </div>
+      </section>
+    </section>
+
+    <aside id="rightDrawer" class="right-drawer" aria-label="AI Prompt and Factory Controls">
+      <div class="drawer-header">
+        <span class="sidebar-title">AI Factory Controls</span>
+        <button type="button" id="rightDrawerCloseBtn" class="btn-xs" title="Collapse AI Prompt Panel">&#10005;</button>
+      </div>
+
+      <div class="prompt-toolbar">
+        <label for="promptInput" class="field-label">Project Specification</label>
         <div class="spec-actions">
           <div class="examples-dropdown" id="examplesDropdown">
-            <button type="button" id="examplesBtn" onclick="toggleExamplesMenu(event)">Examples &#9662;</button>
+            <button type="button" id="examplesBtn" class="btn-xs" aria-expanded="false" aria-controls="examplesMenu">Examples &#9662;</button>
             <div class="examples-menu" id="examplesMenu" hidden>
-              <button type="button" onclick="selectExample(0)">Password Strength Checker</button>
-              <button type="button" onclick="selectExample(1)">JSON Task Manager</button>
-              <button type="button" onclick="selectExample(2)">CSV Sales Analytics</button>
-              <button type="button" onclick="selectExample(3)">Interactive Arithmetic Calculator</button>
+              <button type="button" data-example="0">Password Strength Checker</button>
+              <button type="button" data-example="1">JSON Task Manager</button>
+              <button type="button" data-example="2">CSV Sales Analytics</button>
+              <button type="button" data-example="3">Interactive Arithmetic Calculator</button>
             </div>
           </div>
-          <button type="button" id="clearPromptBtn" onclick="clearPrompt()">Clear</button>
+          <button type="button" id="clearPromptBtn" class="btn-xs">Clear</button>
         </div>
       </div>
+
       <textarea id="promptInput" placeholder="Describe the software project for the 5-agent SDLC factory to specify, architect, build, test, and document..."></textarea>
-      <div class="controls">
-        <label class="checkbox-label"><input type="checkbox" id="autoApprove" checked /> Auto-approve QA test runs</label>
+
+      <div class="drawer-options">
+        <label class="checkbox-label"><input type="checkbox" id="autoApprove" /> Auto-approve QA test runs</label>
         <label class="checkbox-label"><input type="checkbox" id="pauseAfterSpec" /> Pause for Spec Review</label>
-        <div class="action-buttons">
-          <button id="iterateBtn" onclick="startFactory(true)">Iterate / Modify Existing</button>
-          <button id="runBtn" class="primary" onclick="startFactory(false)">Run 5-Stage Factory</button>
-        </div>
-      </div>
-      <div class="section-label">Live Pipeline Activity</div>
-      <div id="feed" class="feed"></div>
-    </section>
-
-    <section class="right">
-      <div class="ide-workbench">
-        <aside id="fileExplorer" class="file-explorer" aria-label="Workspace File Explorer">
-          <div class="explorer-header">
-            <span class="explorer-title">Explorer</span>
-            <button type="button" class="explorer-close-btn" onclick="toggleFileExplorer(false)" title="Collapse Explorer">&#10005;</button>
-          </div>
-          <div id="fileTree" class="file-tree">
-            <div class="tree-empty">No workspace files yet.</div>
-          </div>
-        </aside>
-        <div class="editor-pane">
-          <div class="editor-header">
-            <div class="editor-breadcrumb-wrap">
-              <button type="button" id="explorerToggleBtn" class="explorer-toggle-btn" onclick="toggleFileExplorer()" title="Toggle File Explorer">&#9776; Files</button>
-              <div id="editorBreadcrumb" class="editor-breadcrumb"><span class="crumb-muted">workspace</span></div>
-            </div>
-            <div class="editor-actions">
-              <span id="specReadOnlyBadge" class="spec-badge" hidden>Spec (Read-Only)</span>
-              <span id="saveStatus" class="save-status"></span>
-              <button type="button" id="saveFileBtn" onclick="saveActiveFile()" disabled>Save File (Ctrl+S)</button>
-              <button type="button" id="diffToggleBtn" class="diff-toggle-btn" onclick="toggleLastDiff()">View Last Diff</button>
-            </div>
-          </div>
-          <textarea id="viewer" spellcheck="false" readonly>No workspace artifacts yet. Select an example or enter a prompt to launch the 5-stage SDLC pipeline.</textarea>
-        </div>
       </div>
 
-      <div class="runner-panel">
-        <div class="runner-header">
-          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <span class="section-label">Interactive Terminal</span>
-            <div class="runner-quick">
-              <button type="button" id="runTestsBtn" onclick="runTestsInTerminal()">Run Tests (unittest)</button>
-              <button type="button" id="runAppBtn" onclick="runDetectedApp()">Run App</button>
-              <button type="button" id="termStopBtn" onclick="stopTerminalProcess()" disabled>Stop</button>
-              <button type="button" id="termClearBtn" onclick="clearTerminal()">Clear</button>
-            </div>
-          </div>
-          <div class="runner-meta">
-            <span id="testBadge" class="test-badge" hidden></span>
-            <button type="button" id="askAiFixBtn" class="ai-fix-btn" onclick="askAiToFix()" hidden>Ask AI to Fix</button>
-            <span id="cmdStatus" class="runner-status">Idle</span>
-          </div>
-        </div>
-        <div class="runner-cmd-row">
-          <input id="cmdInput" type="text" placeholder="Enter command to run in workspace/ (e.g., python -u main.py)" onkeydown="if (event.key === 'Enter') runWorkspaceCommand()" />
-          <button type="button" id="cmdRunBtn" class="primary" onclick="runWorkspaceCommand()">Run</button>
-        </div>
-        <div class="terminal-console">
-          <pre id="cmdOutput">Ready. Click Run Tests, Run App, or enter a command above to run inside workspace/.</pre>
-          <div class="terminal-stdin-bar">
-            <span class="terminal-prompt-glyph">&gt;</span>
-            <input id="termStdinInput" type="text" placeholder="Type input and press Enter..." disabled />
-          </div>
-        </div>
+      <div class="drawer-actions">
+        <button type="button" id="runBtn" class="btn-primary" disabled>Run 5-Stage Factory</button>
+        <button type="button" id="iterateBtn" disabled>Iterate / Modify Existing</button>
+        <button type="button" id="stopBtn" class="btn-danger" disabled>Stop</button>
       </div>
-    </section>
-  </main>
 
-  <script>
-    let activeFile = null;
-    let lastViewedFile = null;
-    let isViewingDiff = false;
-    let currentSessionId = null;
-    let workspaceFiles = [];
-    let isPipelineRunning = false;
-    const savedContents = {};
-    const draftBuffers = {};
-    const collapsedFolders = {};
-
-    const EXAMPLES = [
-      'Build a Python password strength checker module password_checker.py with check_strength(password) returning score (0-4), label (weak/fair/good/strong), and feedback list, plus unit tests.',
-      'Build a JSON-backed Task Manager module task_store.py supporting add_task, complete_task, delete_task, and list_tasks(status=None), plus comprehensive unit tests.',
-      'Build a CSV sales analytics utility csv_stats.py that parses transaction rows, filters invalid records, computes revenue summaries, and includes unit tests.',
-      'Build an interactive CLI arithmetic calculator arithmetic.py that prompts the user with input() for two numbers and an operation (+, -, *, /), handles division by zero cleanly, and includes unit tests.'
-    ];
-
-    // XSS guard: escape HTML special characters in any untrusted string before
-    // inserting it into innerHTML.
-    function escapeHtml(str) {
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
-
-    function toggleExamplesMenu(event) {
-      if (event) event.stopPropagation();
-      const menu = document.getElementById('examplesMenu');
-      menu.hidden = !menu.hidden;
-    }
-
-    function closeExamplesMenu() {
-      const menu = document.getElementById('examplesMenu');
-      if (menu) menu.hidden = true;
-    }
-
-    function selectExample(idx) {
-      const promptEl = document.getElementById('promptInput');
-      if (idx >= 0 && idx < EXAMPLES.length) {
-        promptEl.value = EXAMPLES[idx];
-      }
-      closeExamplesMenu();
-      promptEl.focus();
-    }
-
-    function clearPrompt() {
-      const promptEl = document.getElementById('promptInput');
-      promptEl.value = '';
-      closeExamplesMenu();
-      promptEl.focus();
-    }
-
-    function setStatus(text, cls) {
-      const b = document.getElementById('statusBadge');
-      b.textContent = text;
-      b.className = 'badge ' + (cls || '');
-    }
-
-    function resetStagePills() {
-      ['analyst', 'architect', 'developer', 'qa_debugger', 'writer'].forEach(k => {
-        const el = document.getElementById('pill-' + k);
-        el.className = 'stage-pill';
-        el.querySelector('.stage-meta').textContent = 'Pending';
-      });
-    }
-
-    function addEventCard(html, cls = '') {
-      const feed = document.getElementById('feed');
-      const div = document.createElement('div');
-      div.className = 'event-card ' + cls;
-      div.innerHTML = html;
-      feed.appendChild(div);
-      feed.scrollTop = feed.scrollHeight;
-    }
-
-    function isSpecFile(path) {
-      return Boolean(path && path.startsWith('.factory/'));
-    }
-
-    function isFileDirty(path) {
-      return Boolean(
-        path &&
-        Object.prototype.hasOwnProperty.call(draftBuffers, path) &&
-        draftBuffers[path] !== savedContents[path]
-      );
-    }
-
-    function toggleFileExplorer(forceOpen) {
-      const explorer = document.getElementById('fileExplorer');
-      if (!explorer) return;
-      if (typeof forceOpen === 'boolean') {
-        explorer.classList.toggle('collapsed', !forceOpen);
-      } else {
-        explorer.classList.toggle('collapsed');
-      }
-    }
-
-    function getFileIconInfo(path) {
-      if (isSpecFile(path)) {
-        return { badge: '\uD83D\uDD12', cls: 'spec' };
-      }
-      const base = path.split('/').pop();
-      const lower = base.toLowerCase();
-      if (lower.startsWith('test_') && lower.endsWith('.py')) return { badge: 'TST', cls: 'test' };
-      if (lower.endsWith('.py')) return { badge: 'PY', cls: 'py' };
-      if (lower.endsWith('.md')) return { badge: 'MD', cls: 'md' };
-      if (lower.endsWith('.html') || lower.endsWith('.htm')) return { badge: 'HTM', cls: 'html' };
-      if (lower.endsWith('.css')) return { badge: 'CSS', cls: 'js' };
-      if (lower.endsWith('.js')) return { badge: 'JS', cls: 'js' };
-      if (lower.endsWith('.json')) return { badge: '{}', cls: 'json' };
-      return { badge: 'TXT', cls: '' };
-    }
-
-    function updateBreadcrumb() {
-      const el = document.getElementById('editorBreadcrumb');
-      if (!el) return;
-      el.innerHTML = '';
-      const rootSpan = document.createElement('span');
-      rootSpan.className = 'crumb-muted';
-      rootSpan.textContent = 'workspace';
-      el.appendChild(rootSpan);
-
-      if (isViewingDiff) {
-        el.appendChild(document.createTextNode(' / Last Checkpoint Diff'));
-        return;
-      }
-      if (!activeFile) {
-        const emptySpan = document.createElement('span');
-        emptySpan.className = 'crumb-muted';
-        emptySpan.textContent = ' / No file selected';
-        el.appendChild(emptySpan);
-        return;
-      }
-      const parts = activeFile.split('/');
-      parts.forEach((part, idx) => {
-        el.appendChild(document.createTextNode(' / '));
-        if (idx === parts.length - 1) {
-          const strong = document.createElement('strong');
-          strong.textContent = part;
-          el.appendChild(strong);
-        } else {
-          const seg = document.createElement('span');
-          seg.className = 'crumb-muted';
-          seg.textContent = part;
-          el.appendChild(seg);
-        }
-      });
-    }
-
-    function updateEditorChrome() {
-      const viewer = document.getElementById('viewer');
-      const specBadge = document.getElementById('specReadOnlyBadge');
-      const saveBtn = document.getElementById('saveFileBtn');
-      const diffBtn = document.getElementById('diffToggleBtn');
-      const canEdit = Boolean(activeFile) && !isViewingDiff && !isSpecFile(activeFile) && !isPipelineRunning;
-      viewer.readOnly = !canEdit;
-      specBadge.hidden = isViewingDiff || !isSpecFile(activeFile);
-      saveBtn.disabled = !canEdit || !isFileDirty(activeFile);
-      if (diffBtn) {
-        diffBtn.classList.toggle('active', isViewingDiff);
-        diffBtn.textContent = isViewingDiff && lastViewedFile ? 'Back to File' : 'View Last Diff';
-      }
-      updateBreadcrumb();
-    }
-
-    function createTreeFileItem(fullPath, displayName, depth) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.path = fullPath;
-      btn.className = 'tree-file-btn' + (!isViewingDiff && fullPath === activeFile ? ' active' : '');
-      btn.style.paddingLeft = `${depth * 12 + 8}px`;
-      btn.title = isSpecFile(fullPath) ? `${fullPath} (Read-Only Spec)` : fullPath;
-
-      const iconInfo = getFileIconInfo(fullPath);
-      const icon = document.createElement('span');
-      icon.className = 'file-icon ' + iconInfo.cls;
-      icon.textContent = iconInfo.badge;
-      btn.appendChild(icon);
-
-      const label = document.createElement('span');
-      label.className = 'tree-file-name';
-      label.textContent = displayName;
-      btn.appendChild(label);
-
-      if (isFileDirty(fullPath)) {
-        const dot = document.createElement('span');
-        dot.className = 'dirty-dot';
-        dot.title = 'Unsaved changes';
-        dot.textContent = '\u25cf';
-        btn.appendChild(dot);
-      }
-
-      btn.onclick = () => loadFile(fullPath);
-      return btn;
-    }
-
-    function createFolderSection(folderKey, labelText, depth, roLabel = '') {
-      const wrapper = document.createElement('div');
-      const folderBtn = document.createElement('button');
-      folderBtn.type = 'button';
-      folderBtn.className = 'tree-folder-btn';
-      folderBtn.style.paddingLeft = `${depth * 12 + 4}px`;
-
-      const isCollapsed = Boolean(collapsedFolders[folderKey]);
-      const chevron = document.createElement('span');
-      chevron.className = 'tree-chevron';
-      chevron.textContent = isCollapsed ? '\u25b8' : '\u25be';
-      folderBtn.appendChild(chevron);
-
-      const nameSpan = document.createElement('span');
-      nameSpan.textContent = labelText;
-      folderBtn.appendChild(nameSpan);
-
-      if (roLabel) {
-        const pill = document.createElement('span');
-        pill.className = 'tree-ro-pill';
-        pill.textContent = roLabel;
-        folderBtn.appendChild(pill);
-      }
-
-      const children = document.createElement('div');
-      children.className = 'tree-children';
-      children.hidden = isCollapsed;
-
-      folderBtn.onclick = () => {
-        collapsedFolders[folderKey] = !collapsedFolders[folderKey];
-        const collapsedNow = Boolean(collapsedFolders[folderKey]);
-        children.hidden = collapsedNow;
-        chevron.textContent = collapsedNow ? '\u25b8' : '\u25be';
-      };
-
-      wrapper.appendChild(folderBtn);
-      wrapper.appendChild(children);
-      return { wrapper, children };
-    }
-
-    function renderWorkspaceBranch(container, paths, prefix, depth) {
-      const folders = new Map();
-      const files = [];
-      paths.forEach(p => {
-        const rel = prefix ? p.slice(prefix.length) : p;
-        const slashIdx = rel.indexOf('/');
-        if (slashIdx === -1) {
-          files.push({ fullPath: p, name: rel });
-        } else {
-          const dir = rel.slice(0, slashIdx);
-          if (!folders.has(dir)) folders.set(dir, []);
-          folders.get(dir).push(p);
-        }
-      });
-
-      Array.from(folders.keys()).sort().forEach(dir => {
-        const nextPrefix = prefix + dir + '/';
-        const section = createFolderSection('dir:' + nextPrefix, dir + '/', depth);
-        renderWorkspaceBranch(section.children, folders.get(dir), nextPrefix, depth + 1);
-        container.appendChild(section.wrapper);
-      });
-
-      files.sort((a, b) => a.name.localeCompare(b.name)).forEach(item => {
-        container.appendChild(createTreeFileItem(item.fullPath, item.name, depth));
-      });
-    }
-
-    function renderFileTree() {
-      const tree = document.getElementById('fileTree');
-      if (!tree) return;
-      tree.innerHTML = '';
-
-      if (workspaceFiles.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'tree-empty';
-        empty.textContent = 'No workspace files yet.';
-        tree.appendChild(empty);
-        return;
-      }
-
-      const specFiles = workspaceFiles.filter(f => isSpecFile(f)).sort();
-      const sourceFiles = workspaceFiles.filter(f => !isSpecFile(f));
-
-      if (specFiles.length > 0) {
-        const specSection = createFolderSection('group:.factory', '.factory/', 0, '\uD83D\uDD12 RO');
-        specFiles.forEach(f => {
-          const name = f.slice('.factory/'.length);
-          specSection.children.appendChild(createTreeFileItem(f, name, 1));
-        });
-        tree.appendChild(specSection.wrapper);
-      }
-
-      if (sourceFiles.length > 0) {
-        const wsSection = createFolderSection('group:workspace', 'workspace/', 0);
-        renderWorkspaceBranch(wsSection.children, sourceFiles, '', 1);
-        tree.appendChild(wsSection.wrapper);
-      }
-    }
-
-    function onEditorInput() {
-      const viewer = document.getElementById('viewer');
-      if (!activeFile || isViewingDiff || isSpecFile(activeFile) || isPipelineRunning) return;
-      const val = viewer.value;
-      if (val === savedContents[activeFile]) {
-        delete draftBuffers[activeFile];
-      } else {
-        draftBuffers[activeFile] = val;
-      }
-      document.getElementById('saveStatus').textContent = '';
-      renderFileTree();
-      updateEditorChrome();
-    }
-
-    async function refreshWorkspace(selectFirst = false) {
-      const res = await fetch('/api/workspace');
-      const data = await res.json();
-      workspaceFiles = data.files || [];
-      const fileSet = new Set(workspaceFiles);
-      Object.keys(savedContents).forEach(k => {
-        if (!fileSet.has(k)) delete savedContents[k];
-      });
-      Object.keys(draftBuffers).forEach(k => {
-        if (!fileSet.has(k)) delete draftBuffers[k];
-      });
-      if (lastViewedFile && !fileSet.has(lastViewedFile)) {
-        lastViewedFile = null;
-      }
-
-      renderFileTree();
-      if (workspaceFiles.length > 0 && !isViewingDiff && (!activeFile || selectFirst || !fileSet.has(activeFile))) {
-        await loadFile(workspaceFiles[workspaceFiles.length - 1]);
-      } else if (activeFile && !isViewingDiff && isPipelineRunning && !isFileDirty(activeFile)) {
-        await loadFile(activeFile);
-      } else {
-        updateEditorChrome();
-      }
-    }
-
-    async function loadFile(path) {
-      isViewingDiff = false;
-      activeFile = path;
-      lastViewedFile = path;
-      const viewer = document.getElementById('viewer');
-      document.getElementById('saveStatus').textContent = '';
-      if (isFileDirty(path)) {
-        viewer.value = draftBuffers[path];
-        renderFileTree();
-        updateEditorChrome();
-        return;
-      }
-      const res = await fetch('/api/file?path=' + encodeURIComponent(path));
-      if (!res.ok) return;
-      const data = await res.json();
-      savedContents[path] = data.content;
-      viewer.value = data.content;
-      renderFileTree();
-      updateEditorChrome();
-    }
-
-    async function saveFile(path) {
-      if (!path || isSpecFile(path) || isPipelineRunning) return false;
-      const viewer = document.getElementById('viewer');
-      const content = Object.prototype.hasOwnProperty.call(draftBuffers, path)
-        ? draftBuffers[path]
-        : (path === activeFile ? viewer.value : savedContents[path]);
-      if (typeof content !== 'string') return false;
-
-      const statusEl = document.getElementById('saveStatus');
-      try {
-        const res = await fetch('/api/workspace/save', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path, content })
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          statusEl.innerHTML = '<span class="err">' + escapeHtml(data.detail || ('Save failed (' + res.status + ')')) + '</span>';
-          return false;
-        }
-        savedContents[path] = content;
-        delete draftBuffers[path];
-        statusEl.innerHTML = '<span class="ok">Saved ' + escapeHtml(data.path || path) + '</span>';
-        renderFileTree();
-        updateEditorChrome();
-        return true;
-      } catch (err) {
-        statusEl.innerHTML = '<span class="err">Save error: ' + escapeHtml(err && err.message ? err.message : String(err)) + '</span>';
-        return false;
-      }
-    }
-
-    async function saveActiveFile() {
-      if (!activeFile) return false;
-      return await saveFile(activeFile);
-    }
-
-    async function ensureSavedBeforeRun() {
-      const dirtyPaths = Object.keys(draftBuffers).filter(p => isFileDirty(p));
-      for (const p of dirtyPaths) {
-        const ok = await saveFile(p);
-        if (!ok) return false;
-      }
-      return true;
-    }
-
-    async function toggleLastDiff() {
-      if (isViewingDiff && lastViewedFile && workspaceFiles.includes(lastViewedFile)) {
-        await loadFile(lastViewedFile);
-        return;
-      }
-      await showDiff();
-    }
-
-    async function showDiff() {
-      const res = await fetch('/api/diff');
-      const data = await res.json();
-      if (activeFile) {
-        lastViewedFile = activeFile;
-      }
-      isViewingDiff = true;
-      activeFile = null;
-      document.getElementById('saveStatus').textContent = '';
-      document.getElementById('viewer').value = data.diff;
-      renderFileTree();
-      updateEditorChrome();
-    }
-
-    async function undoLast() {
-      const res = await fetch('/api/undo', { method: 'POST' });
-      const data = await res.json();
-      isViewingDiff = false;
-      Object.keys(savedContents).forEach(k => delete savedContents[k]);
-      Object.keys(draftBuffers).forEach(k => delete draftBuffers[k]);
-      document.getElementById('saveStatus').textContent = '';
-      addEventCard('<strong>Checkpoint Undo:</strong> ' + escapeHtml(data.message));
-      await refreshWorkspace(true);
-    }
-
-    async function resetWorkspace() {
-      const res = await fetch('/api/reset', { method: 'POST' });
-      await res.json();
-      activeFile = null;
-      lastViewedFile = null;
-      isViewingDiff = false;
-      workspaceFiles = [];
-      Object.keys(savedContents).forEach(k => delete savedContents[k]);
-      Object.keys(draftBuffers).forEach(k => delete draftBuffers[k]);
-      renderFileTree();
-      document.getElementById('saveStatus').textContent = '';
-      document.getElementById('viewer').value = 'Workspace cleared.';
-      document.getElementById('feed').innerHTML = '';
-      resetStagePills();
-      setStatus('Ready', '');
-      updateEditorChrome();
-    }
-
-    async function submitApproval(approved) {
-      if (!currentSessionId) return;
-      await fetch('/api/factory/approve/' + currentSessionId, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved })
-      });
-    }
-
-    async function submitSpecApproval(approved) {
-      if (!currentSessionId) return;
-      await fetch('/api/factory/approve/' + currentSessionId, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved })
-      });
-    }
-
-    let termWs = null;
-    let termRunning = false;
-    let termBuffer = '';
-    let lastTestOutput = '';
-    const stdinHistory = [];
-    let historyIdx = 0;
-
-    function setTerminalRunning(running) {
-      termRunning = running;
-      document.getElementById('termStopBtn').disabled = !running;
-      document.getElementById('cmdRunBtn').disabled = running;
-      document.getElementById('runTestsBtn').disabled = running;
-      document.getElementById('runAppBtn').disabled = running;
-      const stdinEl = document.getElementById('termStdinInput');
-      stdinEl.disabled = !running;
-      if (running) {
-        stdinEl.focus();
-      }
-    }
-
-    function hideTestSummary() {
-      const badge = document.getElementById('testBadge');
-      const fixBtn = document.getElementById('askAiFixBtn');
-      badge.hidden = true;
-      badge.textContent = '';
-      badge.className = 'test-badge';
-      fixBtn.hidden = true;
-    }
-
-    function parseUnittestSummary(output, exitCode) {
-      const ranMatch = output.match(/Ran\s+(\d+)\s+tests?\s+in\s+[\d.]+s/i);
-      const total = ranMatch ? parseInt(ranMatch[1], 10) : null;
-      const failedMatch = output.match(/FAILED\s*\(([^)]+)\)/i);
-      const hasOk = /^\s*OK(\s|$)/m.test(output);
-
-      if (exitCode === 0 && hasOk && total !== null && total > 0) {
-        return { passed: true, total, label: `\u2705 ${total} passed` };
-      }
-      if (exitCode === 0 && total === 0) {
-        return { passed: false, total: 0, label: '\u274c 0 tests ran' };
-      }
-      if (failedMatch) {
-        return { passed: false, total, label: `\u274c Failed (${failedMatch[1]})` };
-      }
-      const ok = exitCode === 0 && hasOk;
-      return { passed: ok, total, label: ok ? '\u2705 Passed' : '\u274c Failed' };
-    }
-
-    function updateTestSummary(output, exitCode) {
-      lastTestOutput = output;
-      const parsed = parseUnittestSummary(output, exitCode);
-      const badge = document.getElementById('testBadge');
-      const fixBtn = document.getElementById('askAiFixBtn');
-      badge.textContent = parsed.label;
-      badge.className = 'test-badge ' + (parsed.passed ? 'pass' : 'fail');
-      badge.hidden = false;
-      fixBtn.hidden = parsed.passed;
-      fixBtn.disabled = false;
-      fixBtn.textContent = 'Ask AI to Fix';
-    }
-
-    function appendTerminalText(text) {
-      const outEl = document.getElementById('cmdOutput');
-      termBuffer += text;
-      outEl.textContent += text;
-      outEl.scrollTop = outEl.scrollHeight;
-    }
-
-    function clearTerminal() {
-      termBuffer = '';
-      lastTestOutput = '';
-      document.getElementById('cmdOutput').textContent = '';
-      hideTestSummary();
-      if (!termRunning) {
-        const statusEl = document.getElementById('cmdStatus');
-        statusEl.textContent = 'Idle';
-        statusEl.className = 'runner-status';
-      }
-    }
-
-    function stopTerminalProcess() {
-      if (termWs && termWs.readyState === WebSocket.OPEN) {
-        termWs.send(JSON.stringify({ type: 'stop' }));
-      }
-    }
-
-    function startTerminalCommand(command, mode = 'command') {
-      return new Promise((resolve) => {
-        if (termWs && termWs.readyState === WebSocket.OPEN) {
-          termWs.close();
-        }
-
-        const outEl = document.getElementById('cmdOutput');
-        const statusEl = document.getElementById('cmdStatus');
-        hideTestSummary();
-        termBuffer = '';
-        outEl.textContent = `$ ${command}\n`;
-        statusEl.textContent = 'Running...';
-        statusEl.className = 'runner-status';
-        setTerminalRunning(true);
-
-        const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${wsProto}//${location.host}/ws/terminal`);
-        termWs = ws;
-        let settled = false;
-
-        ws.onopen = () => {
-          ws.send(JSON.stringify({ type: 'start', command }));
-        };
-
-        ws.onmessage = (ev) => {
-          const msg = JSON.parse(ev.data);
-          if (msg.type === 'output') {
-            appendTerminalText(msg.data);
-          } else if (msg.type === 'exit') {
-            settled = true;
-            setTerminalRunning(false);
-            const ok = msg.code === 0;
-            statusEl.textContent = `Exit Code: ${msg.code}`;
-            statusEl.className = 'runner-status ' + (ok ? 'ok' : 'fail');
-            if (mode === 'tests') {
-              updateTestSummary(termBuffer, msg.code);
-            }
-            ws.close();
-            resolve(msg.code);
-          }
-        };
-
-        ws.onerror = () => {
-          if (!settled) {
-            settled = true;
-            setTerminalRunning(false);
-            statusEl.textContent = 'Connection Error';
-            statusEl.className = 'runner-status fail';
-            appendTerminalText('\n[WebSocket terminal error]\n');
-            resolve(-1);
-          }
-        };
-
-        ws.onclose = () => {
-          if (!settled) {
-            settled = true;
-            setTerminalRunning(false);
-            resolve(-1);
-          }
-          if (termWs === ws) {
-            termWs = null;
-          }
-        };
-      });
-    }
-
-    async function runWorkspaceCommand(presetCmd = null, mode = 'command') {
-      const input = document.getElementById('cmdInput');
-      const outEl = document.getElementById('cmdOutput');
-      const statusEl = document.getElementById('cmdStatus');
-
-      const command = (presetCmd !== null ? presetCmd : input.value).trim();
-      if (!command) {
-        statusEl.textContent = 'Empty command';
-        statusEl.className = 'runner-status fail';
-        outEl.textContent = 'Please enter a command to run inside workspace/.';
-        return -1;
-      }
-
-      const savedOk = await ensureSavedBeforeRun();
-      if (!savedOk) {
-        statusEl.textContent = 'Save failed';
-        statusEl.className = 'runner-status fail';
-        outEl.textContent = `$ ${command}\nAborted: Could not auto-save unsaved file edits.`;
-        return -1;
-      }
-
-      input.value = command;
-      return await startTerminalCommand(command, mode);
-    }
-
-    async function runTestsInTerminal() {
-      return await runWorkspaceCommand('python -m unittest discover -v', 'tests');
-    }
-
-    async function runDetectedApp() {
-      const savedOk = await ensureSavedBeforeRun();
-      if (!savedOk) {
-        const statusEl = document.getElementById('cmdStatus');
-        statusEl.textContent = 'Save failed';
-        statusEl.className = 'runner-status fail';
-        document.getElementById('cmdOutput').textContent = 'Aborted: Could not auto-save unsaved file edits.';
-        return;
-      }
-
-      await refreshWorkspace();
-      if (workspaceFiles.includes('index.html')) {
-        previewIndexHtml();
-        const statusEl = document.getElementById('cmdStatus');
-        statusEl.textContent = 'Opened Web Preview';
-        statusEl.className = 'runner-status ok';
-        document.getElementById('cmdOutput').textContent =
-          'Detected workspace/index.html — opened /workspace-preview/index.html in a new browser tab.';
-        return;
-      }
-
-      const nonTestPy = workspaceFiles.filter(f => {
-        if (!f.endsWith('.py') || f.startsWith('.factory/')) return false;
-        const base = f.split('/').pop();
-        return !base.startsWith('test_') && base !== '__init__.py';
-      });
-      let target = null;
-      if (activeFile && nonTestPy.includes(activeFile)) {
-        target = activeFile;
-      } else if (nonTestPy.includes('main.py')) {
-        target = 'main.py';
-      } else if (nonTestPy.includes('app.py')) {
-        target = 'app.py';
-      } else if (nonTestPy.length > 0) {
-        target = nonTestPy[0];
-      }
-
-      if (!target) {
-        const statusEl = document.getElementById('cmdStatus');
-        statusEl.textContent = 'No runnable app found';
-        statusEl.className = 'runner-status fail';
-        document.getElementById('cmdOutput').textContent =
-          'No index.html or runnable Python file found in workspace/. Generate a project or enter a custom command.';
-        return;
-      }
-      await runWorkspaceCommand(`python -u ${target}`, 'app');
-    }
-
-    function previewIndexHtml() {
-      window.open('/workspace-preview/index.html', '_blank', 'noopener');
-    }
-
-    async function askAiToFix() {
-      const fixBtn = document.getElementById('askAiFixBtn');
-      const statusEl = document.getElementById('cmdStatus');
-      const errorOutput = (lastTestOutput || termBuffer || document.getElementById('cmdOutput').textContent).trim();
-      if (!errorOutput) return;
-
-      fixBtn.disabled = true;
-      fixBtn.textContent = 'Fixing...';
-      statusEl.textContent = 'AI Fixing...';
-      statusEl.className = 'runner-status';
-
-      try {
-        const res = await fetch('/api/workspace/fix', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            error_output: errorOutput,
-            target_file: activeFile || ''
-          })
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          statusEl.textContent = `Fix Failed (${res.status})`;
-          statusEl.className = 'runner-status fail';
-          addEventCard('<strong>AI Fix Error:</strong> ' + escapeHtml(data.detail || 'Quick fix failed.'), 'err');
-          fixBtn.disabled = false;
-          fixBtn.textContent = 'Ask AI to Fix';
-          return;
-        }
-
-        Object.keys(savedContents).forEach(k => delete savedContents[k]);
-        Object.keys(draftBuffers).forEach(k => delete draftBuffers[k]);
-        await refreshWorkspace(false);
-        if (activeFile && workspaceFiles.includes(activeFile)) {
-          await loadFile(activeFile);
-        }
-
-        addEventCard(
-          '<strong>Ask AI to Fix (' + escapeHtml(data.status || 'done') + '):</strong> ' +
-          escapeHtml(data.summary || 'Applied repair pass.'),
-          data.success ? 'pass' : ''
-        );
-
-        await runTestsInTerminal();
-      } catch (err) {
-        statusEl.textContent = 'Fix Error';
-        statusEl.className = 'runner-status fail';
-        addEventCard('<strong>AI Fix Error:</strong> ' + escapeHtml(err && err.message ? err.message : String(err)), 'err');
-        fixBtn.disabled = false;
-        fixBtn.textContent = 'Ask AI to Fix';
-      }
-    }
-
-    async function startFactory(iterate = false) {
-      const prompt = document.getElementById('promptInput').value.trim();
-      if (!prompt) return;
-      const autoApprove = document.getElementById('autoApprove').checked;
-      const pauseAfterSpec = document.getElementById('pauseAfterSpec').checked && !iterate;
-      const runBtn = document.getElementById('runBtn');
-      const iterateBtn = document.getElementById('iterateBtn');
-      isPipelineRunning = true;
-      updateEditorChrome();
-      runBtn.disabled = true;
-      iterateBtn.disabled = true;
-      document.getElementById('feed').innerHTML = '';
-      resetStagePills();
-      setStatus(iterate ? 'Iterating Pipeline...' : 'Running Pipeline...', 'running');
-
-      const res = await fetch('/api/factory/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, auto_approve_tests: autoApprove, iterate, pause_after_spec: pauseAfterSpec })
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        addEventCard('<strong>Error:</strong> ' + escapeHtml(err.detail || 'Failed to start'), 'err');
-        setStatus('Error', 'error');
-        isPipelineRunning = false;
-        runBtn.disabled = false;
-        iterateBtn.disabled = false;
-        updateEditorChrome();
-        return;
-      }
-
-      const { session_id } = await res.json();
-      currentSessionId = session_id;
-      const es = new EventSource('/api/factory/stream/' + session_id);
-
-      es.onmessage = async (ev) => {
-        const data = JSON.parse(ev.data);
-        if (data.type === 'stage_start') {
-          const pill = document.getElementById('pill-' + data.stage_key);
-          if (pill) {
-            pill.className = 'stage-pill active';
-            pill.querySelector('.stage-meta').textContent = 'Running...';
-          }
-          addEventCard(`[${escapeHtml(data.stage_index)}/5] ${escapeHtml(data.stage_title)}`, 'stage');
-        } else if (data.type === 'tool_call') {
-          addEventCard(`<strong>${escapeHtml(data.role)}</strong> &rarr; <code>${escapeHtml(data.tool)}</code>`);
-        } else if (data.type === 'tool_result') {
-          if (data.tool === 'write_file' || data.tool === 'edit_file') {
-            await refreshWorkspace(true);
-          }
-        } else if (data.type === 'approval_required') {
-          setStatus('Approval Needed', 'running');
-          addEventCard(
-            `<div class="approval-box"><strong>QA Command Approval:</strong> <code>${escapeHtml(data.command)}</code><br/><br/>` +
-            `<button class="primary" onclick="submitApproval(true)">Approve &amp; Run</button> ` +
-            `<button onclick="submitApproval(false)">Cancel</button></div>`
-          );
-        } else if (data.type === 'spec_approval_required') {
-          setStatus('Spec Review', 'running');
-          addEventCard(
-            `<div class="approval-box"><strong>Spec Review Checkpoint</strong><br/>` +
-            `Stages 1 &amp; 2 are complete. Use the File Explorer to review:<br/>` +
-            `<code>.factory/01_requirements.md</code>, <code>.factory/02_architecture.md</code>, ` +
-            `<code>.factory/03_tasks.md</code><br/><br/>` +
-            `<button class="primary" onclick="submitSpecApproval(true)">Approve Specs &amp; Build</button> ` +
-            `<button onclick="submitSpecApproval(false)">Cancel Pipeline</button></div>`
-          );
-          await refreshWorkspace();
-        } else if (data.type === 'spec_approved') {
-          setStatus('Running Pipeline...', 'running');
-          addEventCard('<strong>Spec approved.</strong> Continuing to Stage 3: Implementation.', 'pass');
-        } else if (data.type === 'stage_end') {
-          const pill = document.getElementById('pill-' + data.stage_key);
-          if (data.skipped) {
-            if (pill) {
-              pill.className = 'stage-pill skipped';
-              pill.querySelector('.stage-meta').textContent = escapeHtml(data.summary || 'Reused Existing Spec');
-            }
-            addEventCard(
-              `<strong>${escapeHtml(data.stage_title)}:</strong> SKIPPED (${escapeHtml(data.summary || 'Reused Existing Spec')})`
-            );
-          } else {
-            if (pill) {
-              pill.className = 'stage-pill ' + (data.success ? 'pass' : 'fail');
-              pill.querySelector('.stage-meta').textContent = `${escapeHtml(String(data.steps_used))} steps \u2022 ${escapeHtml(String(data.elapsed_sec))}s`;
-            }
-            addEventCard(
-              `<strong>${escapeHtml(data.stage_title)}:</strong> ${data.success ? 'PASSED' : 'FAILED'} (${escapeHtml(String(data.steps_used))} steps, ${escapeHtml(String(data.total_tokens))} tokens, ${escapeHtml(String(data.elapsed_sec))}s)`,
-              data.success ? 'pass' : 'err'
-            );
-          }
-          await refreshWorkspace();
-        } else if (data.type === 'pipeline_done') {
-          setStatus('Factory Succeeded', 'done');
-          addEventCard(`<strong>Pipeline Complete!</strong> Total: ${escapeHtml(String(data.total_steps))} steps, ${escapeHtml(String(data.total_tokens))} tokens in ${escapeHtml(String(data.total_elapsed_sec))}s.`, 'pass');
-          await refreshWorkspace();
-        } else if (data.type === 'pipeline_error') {
-          setStatus('Pipeline Failed', 'error');
-          addEventCard(`<strong>Failed at ${escapeHtml(data.failed_stage)}:</strong> ${escapeHtml(data.error)}`, 'err');
-        } else if (data.type === 'stream_close') {
-          es.close();
-          isPipelineRunning = false;
-          runBtn.disabled = false;
-          iterateBtn.disabled = false;
-          updateEditorChrome();
-        }
-      };
-    }
-
-    (function initWorkbench() {
-      const viewer = document.getElementById('viewer');
-      viewer.addEventListener('input', onEditorInput);
-      viewer.addEventListener('keydown', (e) => {
-        if (e.key === 'Tab' && !viewer.readOnly) {
-          e.preventDefault();
-          const start = viewer.selectionStart;
-          const end = viewer.selectionEnd;
-          viewer.value = viewer.value.slice(0, start) + '    ' + viewer.value.slice(end);
-          viewer.selectionStart = viewer.selectionEnd = start + 4;
-          onEditorInput();
-        }
-      });
-
-      document.addEventListener('click', (e) => {
-        const dropdown = document.getElementById('examplesDropdown');
-        if (dropdown && !dropdown.contains(e.target)) {
-          closeExamplesMenu();
-        }
-      });
-
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-          closeExamplesMenu();
-        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-          if (activeFile && !isSpecFile(activeFile) && !isPipelineRunning) {
-            e.preventDefault();
-            saveActiveFile();
-          }
-        }
-      });
-
-      const termStdin = document.getElementById('termStdinInput');
-      termStdin.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          if (!termRunning || !termWs || termWs.readyState !== WebSocket.OPEN) return;
-          const val = termStdin.value;
-          termWs.send(JSON.stringify({ type: 'stdin', data: val + '\n' }));
-          appendTerminalText(val + '\n');
-          if (val.length > 0) {
-            stdinHistory.push(val);
-          }
-          historyIdx = stdinHistory.length;
-          termStdin.value = '';
-        } else if (e.key === 'ArrowUp') {
-          if (stdinHistory.length > 0 && historyIdx > 0) {
-            e.preventDefault();
-            historyIdx -= 1;
-            termStdin.value = stdinHistory[historyIdx];
-            termStdin.setSelectionRange(termStdin.value.length, termStdin.value.length);
-          }
-        } else if (e.key === 'ArrowDown') {
-          if (stdinHistory.length > 0 && historyIdx < stdinHistory.length) {
-            e.preventDefault();
-            historyIdx += 1;
-            termStdin.value = historyIdx < stdinHistory.length ? stdinHistory[historyIdx] : '';
-            termStdin.setSelectionRange(termStdin.value.length, termStdin.value.length);
-          }
-        }
-      });
-
-      updateEditorChrome();
-      refreshWorkspace();
-    })();
-  </script>
+      <div class="drawer-hint">
+        Shortcuts: <code>Ctrl+S</code> save file &bull; Drag splitters or use arrow keys to resize panes.
+      </div>
+    </aside>
+  </div>
+
+  <footer class="status-bar" aria-label="Status Bar">
+    <div class="status-left">
+      <span class="status-item">&#9095; main</span>
+      <span id="statusBarState" class="status-item" aria-live="polite">Ready</span>
+      <span id="statusBarStage" class="status-item">Stage 0/5</span>
+    </div>
+    <div class="status-right">
+      <span id="statusBarTests" class="status-item">Tests: —</span>
+      <span class="status-item">UTF-8 | Spaces: 4</span>
+    </div>
+  </footer>
 </body>
 </html>

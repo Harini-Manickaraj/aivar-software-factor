@@ -1,4 +1,4 @@
-# AIVAR Agentic Software Factory (Project 2)
+# AIVAR Agentic Software Factory
 
 An autonomous multi-agent Software Development Lifecycle (SDLC) factory that turns a natural-language feature prompt into a tested, documented Python codebase across five specialized agent stages.
 
@@ -6,8 +6,8 @@ An autonomous multi-agent Software Development Lifecycle (SDLC) factory that tur
 
 ## Evolution: Project 1 -> Project 2
 
-* **Project 1 (`aivar-coding-agent`):** Built a single autonomous ReAct execution loop (`plan -> tool call -> observe -> decide -> stop`) capable of reading/editing files and running shell commands inside a sandboxed directory.
-* **Project 2 (`aivar-software-factor`):** Extracts Project 1's core ReAct loop into `agents/base_agent.py` and scales it into a **5-stage collaborative SDLC ecosystem** (`pipeline/orchestrator.py`), adding role-based least-privilege tool scoping (`agents/roles.py`), structured `.factory/` artifact handoffs, deterministic pre-flight `unittest` verification, a self-healing QA retry loop, and a real-time FastAPI web workbench (`web_server.py`).
+* **Project 1 (`aivar-coding-agent`):** Built a single autonomous ReAct execution loop (`plan -> tool call -> observe -> decide -> stop`) capable of reading/editing files and running shell commands inside a workspace directory.
+* **Project 2 (`aivar-software-factory`):** Extracts Project 1's core ReAct loop into `agents/base_agent.py` and scales it into a **5-stage collaborative SDLC ecosystem** (`pipeline/orchestrator.py`), adding role-based least-privilege tool scoping (`agents/roles.py`), path-resolve-first write ACLs (`tools.py`), structured `.factory/` artifact handoffs, deterministic pre-flight `unittest` verification, AST-hash anti-cheat rollbacks, and a FastAPI + VS Code-style dark web workbench (`web_server.py`, `static/index.html`, `static/app.css`, `static/app.js`).
 
 ---
 
@@ -19,8 +19,8 @@ flowchart LR
     subgraph Pipeline["5-Stage SDLC Orchestrator (pipeline/orchestrator.py)"]
         direction LR
         S1["1. Product Analyst<br/><i>agents/roles.py</i>"] -->|".factory/01_requirements.md"| S2["2. System Architect"]
-        S2 -->|".factory/02_architecture.md"| S3["3. Senior Developer"]
-        S3 -->|"module.py"| S4{"4. QA & Debugger<br/><i>Self-Healing Loop</i>"}
+        S2 -->|".factory/02_architecture.md + 03_tasks.md"| S3["3. Senior Developer"]
+        S3 -->|"module.py + test_*.py"| S4{"4. QA & Debugger<br/><i>Verification + Repair Loop</i>"}
         S4 -->|"Exit Code: 0"| S5["5. Technical Writer"]
     end
     S5 --> Output(["README.md + Verified Code"])
@@ -28,45 +28,64 @@ flowchart LR
 
 ### Stage Roles & Least-Privilege Permissions
 
-| Stage | Agent Role | Permitted Tools | Output Artifact |
-| :--- | :--- | :--- | :--- |
-| **1. Requirements** | Product Analyst | `write_file`, `todo_write` | `.factory/01_requirements.md` |
-| **2. Design** | System Architect | `read_file`, `write_file` | `.factory/02_architecture.md` |
-| **3. Implementation** | Senior Developer | `read_file`, `write_file`, `edit_file`, `list_files` | Production Python modules |
-| **4. QA & Self-Healing** | QA & Debugger | `list_files`, `read_file`, `write_file`, `edit_file`, `grep_search`, `run_command` | `test_*.py` + automated test/debug loop |
-| **5. Documentation** | Technical Writer | `list_files`, `read_file`, `write_file` | `README.md` |
+| Stage | Agent Role | Step Cap | Permitted Tools | Write ACL Scope |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Requirements** | Product Analyst | 6 | `write_file`, `todo_write` | `.factory/01_*` only |
+| **2. Design** | System Architect | 8 | `read_file`, `write_file` | `.factory/02_*`, `.factory/03_tasks*` |
+| **3. Implementation** | Senior Developer | 12 | `read_file`, `write_file`, `edit_file`, `list_files` | Workspace source & initial `test_*.py` (blocks `.factory/` & overwriting existing `test_*`) |
+| **4. QA & Self-Healing** | QA & Debugger | 10 | `list_files`, `read_file`, `write_file`, `edit_file`, `grep_search`, `run_command` | Non-test source fixes & `.factory/04_*` (blocked from creating/modifying/deleting `test_*`) |
+| **5. Documentation** | Technical Writer | 10 | `list_files`, `read_file`, `write_file` | `README.md`, `docs/` only |
 
 ---
 
 ## Key Engineering Features
-* **Least-Privilege Tool Enforcement (`agents/roles.py`, `agents/base_agent.py`):** Each agent receives only the tool declarations required for its SDLC stage, enforced at both Gemini schema generation and runtime dispatch.
-* **Command & Path Guardrails for Local Single-User Use (`tools.py`, `web_server.py`):** Canonical path resolution (`_safe_path`), symlink / `.git` / `.env` file blocking, localhost-only HTTP `Origin` & `Host` guard middleware on `/api/*`, strict CSP (`sandbox allow-scripts; default-src 'none'; ...; connect-src 'none'`) on `/workspace-preview`, human-in-the-loop (`confirm_fn`) approval gates, and isolated `workspace/.git` checkpoints with one-click rollback. *Note: the regex `COMMAND_DENYLIST` paired with `shell=True` is a local speed bump for single-user development rather than OS-level or container sandboxing.*
-* **Deterministic Fast-Path & Self-Healing QA (`pipeline/orchestrator.py`):** Runs `python -m unittest discover -v` deterministically first; on failure, injects inline `.py` snapshots into Stage 4, auto-runs `unittest` after every Python edit, and exits immediately upon `Exit Code: 0` (capped at 8 steps).
-* **Dual CLI & Interactive 5-Stage Web Workbench (`web_server.py`, `static/index.html`):**
-  * **VS Code-Style File Explorer & Live Code Editor:** Hierarchical tree grouping read-only `.factory/` specs and workspace source/test/doc files, breadcrumb header, dirty-state tracking, `Ctrl+S` / checkpointed auto-save (`/api/workspace/save`), and `View Last Diff` toggle.
-  * **Interactive WebSocket Terminal (`/ws/terminal`):** Streams live command output, supports interactive `stdin` prompts with command history, stops process trees cleanly, scrubs credential environment variables, and enforces a 60s timeout.
-  * **`"Ask AI to Fix"` Self-Healing Loop (`/api/workspace/fix`):** Launches a bounded AI repair pass from failing `unittest` output with anti-cheat assertion verification and automatic re-testing.
-  * **Real-Time Pipeline Telemetry & Spec Review:** Live SSE tool streams, step/token telemetry, optional post-Stage-2 spec review gate, and 36 automated unit & integration tests (`tests/test_factory.py`).
+
+* **Least-Privilege Tool Enforcement & Path-Resolve-First ACLs (`agents/roles.py`, `tools.py`):**
+  * Tool declarations and runtime dispatch restrict each role to its permitted tools.
+  * `check_write_permission()` resolves target paths via `_safe_path()` first, strips trailing dots/spaces per segment, normalizes to POSIX relative paths, and compares via `.casefold()` to block Windows case-folding and traversal bypasses (e.g., `.Factory/`, `./.factory/`, `.factory/01_x/../../evil.py`).
+  * `QA & Debugger` cannot create, modify, or delete `test_*.py` files; if a test failure requires test-side or deeper fixes, QA writes `.factory/04_qa_report.md` and hands off to the bounded Stage 4 Developer repair pass (`max_steps=6`).
+* **Local Single-User Guardrails (Not a Container or OS Sandbox):**
+  * `_safe_path()` confines file operations to `workspace/`, blocking symlinks, `.git/` metadata, and `.env` / `.env.*` files.
+  * `_make_safe_env()` filters subprocess environments down to a strict 15-variable cross-platform allowlist (`PATH`, `SYSTEMROOT`, `COMSPEC`, `PATHEXT`, `WINDIR`, `TEMP`, `TMP`, `HOME`, `USERPROFILE`, `LANG`, `LC_ALL`, `PYTHONPATH`, `PYTHONIOENCODING`, `PYTHONUTF8`, `VIRTUAL_ENV`) and prepends `os.path.dirname(sys.executable)` to `PATH` so `python` resolves to the active interpreter.
+  * Web requests on `/api/*` are protected by `TrustedHostMiddleware` (`127.0.0.1`, `localhost`, `testserver`), `Origin` validation, and a per-process `SESSION_TOKEN` (`X-AIVAR-Token` on state-mutating `POST` routes and `?token=` on SSE/WebSocket endpoints), alongside baseline response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`).
+  * **Honest Security Scope:** `COMMAND_DENYLIST` + `shell=True` subprocess execution in `tools.run_command()` and `WS /ws/terminal` provides local single-user guardrails against accidental hazards, **not** an OS-level or container sandbox. Do not expose this server to untrusted networks or execute untrusted prompts without container isolation.
+* **Preview CSP Trade-Off & Isolation Roadmap:**
+  * `/workspace-preview/{path}` validates paths before existence checks and serves generated web artifacts with `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'`.
+  * **Trade-off:** `connect-src 'none'` prevents generated previews from exfiltrating data or probing local ports, which means generated HTML/JS apps that attempt `fetch()`/XHR calls to external APIs or localhost backends are intentionally blocked.
+  * **Roadmap:** Multi-tenant or untrusted code execution should run Stage 4/terminal commands inside ephemeral containers (e.g., `docker run --network none --read-only` with memory/CPU quotas).
+* **Deterministic QA, AST-Hash Anti-Cheat & Atomic Git Rollback (`pipeline/orchestrator.py`, `tools.py`):**
+  * Stage 4 creates a `stage_start_commit` checkpoint and snapshots normalized `ast.dump` SHA-256 hashes of every pre-existing `test_*` method body.
+  * Line-1 exit-code checking (`_unittest_passed()`) prevents spoofed `"Exit Code: 0"` output in `stdout`.
+  * As defense-in-depth, if pre-existing `test_*` methods are deleted, renamed, or weakened (e.g., `assertEqual(x, x)`), the orchestrator atomically rolls back all multi-file Stage 4 edits via `git reset --hard <stage_start_commit>` and `git clean -fd -e .factory/`.
+* **Modular VS Code 3-Pane Dark IDE Workbench (`web_server.py`, `static/index.html`, `static/app.css`, `static/app.js`):**
+  * **3-Pane IDE Layout:** Top title bar with `/api/health` (`API Key`, `Git`) and stage badges, 46px Activity Bar, resizable Explorer sidebar (`+ New File`, read-only `.factory/` lock, dirty dots, `"Unlock Test File"` toggle, no tab-yanking on background writes), center tabbed code editor with synchronized line-number gutter (`Ctrl+S` save, `Tab` = 4 spaces), resizable bottom panel (`TERMINAL`, `PIPELINE ACTIVITY`, color-coded `DIFF`), collapsible right AI Prompt drawer, and bottom status bar.
+  * **HITL Approval Gates & Cooperative `Stop`:** `auto_approve_tests` defaults to `False`. Explicit `pending_gate` tracking (`"spec"` vs `"command"`) routes approvals unambiguously and emits `approval_timeout` on timeout (300s command / 3600s spec). Clicking **Stop** calls `POST /api/factory/stop/{session_id}` to trigger `cancel_event`, terminating active steps and subprocess trees cleanly.
+  * **Global Run-Lock & SSE Replay:** `_is_factory_busy()` returns HTTP `409 Conflict` on concurrent workspace mutations, while `GET /api/factory/active` and `?last_index=` on `GET /api/factory/stream/{session_id}` replay missed events (up to 500 buffered events) on browser refresh.
+  * **Interactive Terminal (`WS /ws/terminal`) & `"Ask AI to Fix"` (`/api/workspace/fix`):** Streams live output, supports interactive `stdin` with history, enforces a 60s timeout, and launches bounded quick-fix passes with AST-hash anti-cheat protection.
 
 ---
 
 ## Sample Output Showcase (`examples/password_checker/`)
 
-Inspect a complete, verified end-to-end factory run directly in [`examples/password_checker/`](examples/password_checker/) (completed in **25 steps / 73.37s**):
-* [`examples/password_checker/.factory/01_requirements.md`](examples/password_checker/.factory/01_requirements.md) -- Stage 1 functional requirements & edge cases
-* [`examples/password_checker/.factory/02_architecture.md`](examples/password_checker/.factory/02_architecture.md) -- Stage 2 module & function contracts
-* [`examples/password_checker/password_checker.py`](examples/password_checker/password_checker.py) -- Stage 3 implementation
-* [`examples/password_checker/test_password_checker.py`](examples/password_checker/test_password_checker.py) -- Stage 4 verified `unittest` suite
-* [`examples/password_checker/README.md`](examples/password_checker/README.md) -- Stage 5 generated documentation
+Inspect a sample end-to-end factory output in [`examples/password_checker/`](examples/password_checker/):
+* [`examples/password_checker/.factory/01_requirements.md`](examples/password_checker/.factory/01_requirements.md) — Stage 1 functional requirements & edge cases
+* [`examples/password_checker/.factory/02_architecture.md`](examples/password_checker/.factory/02_architecture.md) — Stage 2 module & function contracts
+* [`examples/password_checker/password_checker.py`](examples/password_checker/password_checker.py) — Stage 3 implementation
+* [`examples/password_checker/test_password_checker.py`](examples/password_checker/test_password_checker.py) — Stage 4 `unittest` suite
+* [`examples/password_checker/README.md`](examples/password_checker/README.md) — Stage 5 generated documentation
 
-For full architectural diagrams, design trade-offs, and bug root-cause analyses, see [`REPORT.md`](REPORT.md).
+For architectural diagrams, design trade-offs, and evaluation reflections, see [`REPORT.md`](REPORT.md).
 
 ---
 
 ## Quick Start
 
+### Windows (PowerShell)
+
 ```powershell
-# 1. Install dependencies
+# 1. Create and activate a virtual environment, then install dependencies
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
 # 2. Configure your Gemini API key (supports AIVAR_ENV_FILE, ~/.aivar/.env, or repo .env)
@@ -80,6 +99,31 @@ python -m pipeline.orchestrator --auto-approve "Build a Python password strength
 python -m uvicorn web_server:app --port 8000
 # Open http://127.0.0.1:8000 in your browser
 
-# 5. Run automated unit & integration tests
+# 5. Run the automated unit & integration test suite
 python -m unittest discover -s tests -v
 ```
+
+### Linux / macOS (bash)
+
+```bash
+# 1. Create and activate a virtual environment, then install dependencies
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# 2. Configure your Gemini API key (supports AIVAR_ENV_FILE, ~/.aivar/.env, or repo .env)
+cp .env.example .env
+# Edit .env -> GEMINI_API_KEY=your_api_key_here
+
+# 3. Run the 5-Stage Factory CLI
+python -m pipeline.orchestrator --auto-approve "Build a Python password strength checker module password_checker.py with unit tests."
+
+# 4. Launch the 5-Stage Web Workbench UI
+python -m uvicorn web_server:app --port 8000
+# Open http://127.0.0.1:8000 in your browser
+
+# 5. Run the automated unit & integration test suite
+python -m unittest discover -s tests -v
+```
+
+Automated CI runs the full `unittest` suite on both `ubuntu-latest` and `windows-latest` across Python 3.11 and 3.12 via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).

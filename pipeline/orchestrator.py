@@ -1,8 +1,12 @@
-﻿import argparse
+import argparse
+import ast
+import hashlib
 import re
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from agents.base_agent import AgentRunResult, SpecializedAgent, _unittest_passed
@@ -36,6 +40,110 @@ def _read_workspace_text(rel_path: str) -> str:
     if fpath.exists() and fpath.is_file():
         return fpath.read_text(encoding="utf-8", errors="replace").strip()
     return ""
+
+
+def _iter_workspace_test_files() -> List[Path]:
+    """Return sorted test_*.py files in WORKSPACE_DIR excluding metadata directories."""
+    ws = tools.WORKSPACE_DIR
+    if not ws.exists():
+        return []
+    files: List[Path] = []
+    for fpath in sorted(ws.rglob("test_*.py")):
+        if not fpath.is_file():
+            continue
+        if any(part in {".git", "__pycache__", ".factory"} for part in fpath.parts):
+            continue
+        files.append(fpath)
+    return files
+
+
+def _collect_file_test_hashes(fpath: Path, ws_root: Path) -> Dict[str, str]:
+    """Return {rel_path::qualname: sha256(normalized ast body)} for each test_* function/method."""
+    rel = fpath.relative_to(ws_root).as_posix()
+    text = fpath.read_text(encoding="utf-8", errors="replace")
+    tree = ast.parse(text, filename=rel)
+    hashes: Dict[str, str] = {}
+
+    def visit_block(stmts: List[ast.stmt], scope: List[str]) -> None:
+        for node in stmts:
+            if isinstance(node, ast.ClassDef):
+                visit_block(node.body, [*scope, node.name])
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                qualname = ".".join([*scope, node.name])
+                body_module = ast.Module(body=node.body, type_ignores=[])
+                normalized = ast.dump(body_module, include_attributes=False)
+                hashes[f"{rel}::{qualname}"] = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+    visit_block(tree.body, [])
+    return hashes
+
+
+def _snapshot_test_ast_hashes() -> Dict[str, str]:
+    """Snapshot normalized AST body hashes for all pre-existing test_* methods in workspace."""
+    ws_root = tools.WORKSPACE_DIR.resolve()
+    snapshot: Dict[str, str] = {}
+    for fpath in _iter_workspace_test_files():
+        try:
+            snapshot.update(_collect_file_test_hashes(fpath, ws_root))
+        except SyntaxError:
+            continue
+    return snapshot
+
+
+def _verify_test_ast_hashes(pre_hashes: Dict[str, str]) -> List[str]:
+    """Verify every pre-existing test_* method still exists with an unchanged AST body hash."""
+    if not pre_hashes:
+        return []
+    ws_root = tools.WORKSPACE_DIR.resolve()
+    post_hashes: Dict[str, str] = {}
+    violations: List[str] = []
+    for fpath in _iter_workspace_test_files():
+        rel = fpath.relative_to(ws_root).as_posix()
+        try:
+            post_hashes.update(_collect_file_test_hashes(fpath, ws_root))
+        except SyntaxError as exc:
+            violations.append(f"SyntaxError in '{rel}': {exc}")
+
+    for key, expected_hash in pre_hashes.items():
+        if key not in post_hashes:
+            violations.append(f"Pre-existing test '{key}' was deleted or renamed")
+        elif post_hashes[key] != expected_hash:
+            violations.append(f"Pre-existing test '{key}' body was modified or weakened")
+    return violations
+
+
+def _check_anti_cheat_and_rollback(
+    pre_ast_hashes: Dict[str, str],
+    pre_tests: int,
+    pre_asserts: int,
+    stage_start_commit: Optional[str],
+    context_label: str = "QA stage",
+) -> Optional[str]:
+    """Return an anti-cheat violation message (after atomic rollback) or None if clean."""
+    ast_violations = _verify_test_ast_hashes(pre_ast_hashes)
+    post_tests, post_asserts = _count_tests_and_assertions()
+    count_dropped = post_tests < pre_tests or post_asserts < pre_asserts
+    if not ast_violations and not count_dropped:
+        return None
+
+    if stage_start_commit:
+        rollback_msg = tools.rollback_to_commit(stage_start_commit, exclude_factory=True)
+    else:
+        rollback_msg = tools.undo_last_checkpoint()
+
+    reasons: List[str] = []
+    if ast_violations:
+        reasons.append("; ".join(ast_violations[:5]))
+    if count_dropped:
+        reasons.append(
+            f"reduced test methods ({pre_tests} -> {post_tests}) "
+            f"or assertion count ({pre_asserts} -> {post_asserts})"
+        )
+    return (
+        f"[ANTI-CHEAT] {context_label} tampered with pre-existing tests ({'; '.join(reasons)}). "
+        "Tests must not be deleted, renamed, or weakened to make them pass. "
+        f"Workspace rolled back: {rollback_msg}"
+    )
 
 
 def _count_tests_and_assertions() -> tuple[int, int]:
@@ -193,10 +301,10 @@ def _build_stage_prompt(
         return (
             f"{label}:\n{user_request}\n\n"
             "Read `.factory/01_requirements.md`, `.factory/02_architecture.md`, `.factory/03_tasks.md`, "
-            "and all generated source files. "
-            "Write/update unit tests (`test_*.py`) with `# Verifies FR-*` traceability comments, "
-            "run `python -m unittest discover -v` via `run_command`, "
-            "and fix any bugs until every test passes.\n\n"
+            "and all generated source & test files. "
+            "Run `python -m unittest discover -v` via `run_command`. "
+            "You cannot modify or create `test_*.py` files; fix bugs in non-test production source files "
+            "or write `.factory/04_qa_report.md` for the Developer repair pass.\n\n"
             f"Task Checklist (for traceability):\n{tasks_md or '(read from .factory/03_tasks.md)'}"
         )
     if stage_key == "writer":
@@ -243,6 +351,7 @@ def run_software_factory(
     iterate: bool = False,
     pause_after_spec: bool = False,
     spec_approval_fn: Optional[Callable[[], bool]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> FactoryPipelineResult:
     """Execute the 5-stage multi-agent SDLC pipeline inside workspace/.
 
@@ -256,6 +365,7 @@ def run_software_factory(
                             spec_approval_fn() to return True before Stage 3 begins.
         spec_approval_fn:   Callable that blocks until the user approves or cancels the spec.
                             Return True = approved, False = cancelled.
+        cancel_event:       Optional threading.Event checked cooperatively across stages/steps/tools.
     """
     agents = create_sdlc_agents()
     pipeline_start = time.time()
@@ -266,6 +376,24 @@ def run_software_factory(
     def emit(payload: Dict[str, Any]) -> None:
         if on_event:
             on_event(payload)
+
+    def _is_cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    def _finish_cancelled(stage_title: Optional[str] = None) -> FactoryPipelineResult:
+        total_steps = sum(r.steps_used for r in stage_results)
+        total_tokens = sum(r.total_tokens for r in stage_results)
+        elapsed = round(time.time() - pipeline_start, 2)
+        emit({"type": "pipeline_cancelled", "stage": stage_title})
+        return FactoryPipelineResult(
+            project_prompt=user_request,
+            success=False,
+            stages=stage_results,
+            total_steps=total_steps,
+            total_tokens=total_tokens,
+            total_elapsed_sec=elapsed,
+            failed_stage=stage_title or "Cancelled",
+        )
 
     if auto_approve_tests and confirm_fn is None:
         confirm_fn = lambda _cmd: True
@@ -278,6 +406,9 @@ def run_software_factory(
     })
 
     for idx, (stage_key, stage_title) in enumerate(STAGE_ORDER, start=1):
+        if _is_cancelled():
+            return _finish_cancelled(stage_title)
+
         emit({
             "type": "stage_start",
             "stage_index": idx,
@@ -320,8 +451,18 @@ def run_software_factory(
         stage_prompt = _build_stage_prompt(stage_key, user_request, summaries, iterate=is_iterate)
 
         # ── QA stage: deterministic pre-flight + anti-cheat snapshot ──────
+        stage_start_commit: Optional[str] = None
+        qa_pre_ast_hashes: Dict[str, str] = {}
+        qa_pre_tests = 0
+        qa_pre_asserts = 0
+        qa_command_denied = False
         if stage_key == "qa_debugger":
             stage_t0 = time.perf_counter()
+            tools.checkpoint_workspace("stage_start: qa_debugger")
+            stage_start_commit = tools.get_head_commit()
+            qa_pre_ast_hashes = _snapshot_test_ast_hashes()
+            qa_pre_tests, qa_pre_asserts = _count_tests_and_assertions()
+
             test_files = list(tools.WORKSPACE_DIR.glob("test_*.py"))
             workspace_files = _list_generated_files()
             files_listing = "\n".join(f"- {f}" for f in workspace_files) or "(none)"
@@ -330,57 +471,68 @@ def run_software_factory(
                 for f in sorted(tools.WORKSPACE_DIR.glob("*.py"))
             )
 
-            # Anti-cheating snapshot: record test/assertion counts before QA touches anything
-            qa_pre_tests, qa_pre_asserts = _count_tests_and_assertions()
+            if test_files:
+                if _is_cancelled():
+                    return _finish_cancelled(stage_title)
+                if confirm_fn is None or confirm_fn("python -m unittest discover -v"):
+                    if _is_cancelled():
+                        return _finish_cancelled(stage_title)
+                    emit({"type": "tool_call", "stage_key": stage_key, "role": agent.role,
+                          "tool": "run_command", "args": {"command": "python -m unittest discover -v"}})
+                    tools.set_current_cancel_event(cancel_event)
+                    try:
+                        test_out = tools.run_command("python -m unittest discover -v", auto_approve=True)
+                    finally:
+                        tools.set_current_cancel_event(None)
+                    if _is_cancelled():
+                        return _finish_cancelled(stage_title)
+                    emit({"type": "tool_result", "stage_key": stage_key, "role": agent.role,
+                          "tool": "run_command", "result": test_out})
 
-            if test_files and (confirm_fn is None or confirm_fn("python -m unittest discover -v")):
-                emit({"type": "tool_call", "stage_key": stage_key, "role": agent.role,
-                      "tool": "run_command", "args": {"command": "python -m unittest discover -v"}})
-                test_out = tools.run_command("python -m unittest discover -v", auto_approve=True)
-                emit({"type": "tool_result", "stage_key": stage_key, "role": agent.role,
-                      "tool": "run_command", "result": test_out})
+                    if _unittest_passed(test_out):
+                        stage_elapsed = round(time.perf_counter() - stage_t0, 2)
+                        res = AgentRunResult(
+                            role=agent.role,
+                            success=True,
+                            summary=f"All unit tests passed on first execution.\n{test_out}",
+                            steps_used=1,
+                            total_tokens=0,
+                            elapsed_sec=stage_elapsed,
+                        )
+                        stage_results.append(res)
+                        summaries[stage_key] = res.summary
+                        emit({
+                            "type": "stage_end",
+                            "stage_index": idx,
+                            "stage_key": stage_key,
+                            "stage_title": stage_title,
+                            "role": agent.role,
+                            "success": True,
+                            "steps_used": 1,
+                            "total_tokens": 0,
+                            "elapsed_sec": stage_elapsed,
+                            "summary": res.summary,
+                            "error": None,
+                        })
+                        continue
 
-                if _unittest_passed(test_out):
-                    stage_elapsed = round(time.perf_counter() - stage_t0, 2)
-                    res = AgentRunResult(
-                        role=agent.role,
-                        success=True,
-                        summary=f"All unit tests passed on first execution.\n{test_out}",
-                        steps_used=1,
-                        total_tokens=0,
-                        elapsed_sec=stage_elapsed,
+                    stage_prompt += (
+                        f"\n\nInitial test run output:\n{test_out}"
+                        f"\n\nCurrent workspace files:\n{files_listing}"
+                        f"\n\nCurrent workspace Python files:\n{code_snapshot}"
+                        "\n\nFix bugs directly in the non-test production source files with edit_file/write_file "
+                        "and re-run `python -m unittest discover -v`, or write `.factory/04_qa_report.md` "
+                        "with the failure diagnosis for the Developer repair pass."
                     )
-                    stage_results.append(res)
-                    summaries[stage_key] = res.summary
-                    emit({
-                        "type": "stage_end",
-                        "stage_index": idx,
-                        "stage_key": stage_key,
-                        "stage_title": stage_title,
-                        "role": agent.role,
-                        "success": True,
-                        "steps_used": 1,
-                        "total_tokens": 0,
-                        "elapsed_sec": stage_elapsed,
-                        "summary": res.summary,
-                        "error": None,
-                    })
-                    continue
-
-                stage_prompt += (
-                    f"\n\nInitial test run output:\n{test_out}"
-                    f"\n\nCurrent workspace files:\n{files_listing}"
-                    f"\n\nCurrent workspace Python files:\n{code_snapshot}"
-                    "\n\nFix the failing assertions, missing/misnamed test_*.py files, or source bugs directly "
-                    "with edit_file/write_file and re-run `python -m unittest discover -v`."
-                )
+                else:
+                    qa_command_denied = True
             elif not test_files:
                 stage_prompt += (
                     "\n\nNo `test_*.py` file was found at workspace root."
                     f"\n\nCurrent workspace files:\n{files_listing}"
                     f"\n\nCurrent workspace Python files:\n{code_snapshot}"
-                    "\n\nCreate or rename tests into a `test_*.py` file subclassing `unittest.TestCase` "
-                    "with `def test_*` methods and run `python -m unittest discover -v`."
+                    "\n\nWrite `.factory/04_qa_report.md` reporting the missing `test_*.py` suite "
+                    "so the Developer repair pass can create it."
                 )
 
         # ── Writer stage: LLM with deterministic fallback ─────────────────
@@ -391,6 +543,7 @@ def run_software_factory(
                     task_prompt=stage_prompt,
                     on_event=on_event,
                     confirm_fn=confirm_fn,
+                    cancel_event=cancel_event,
                 )
             except Exception as exc:
                 res = AgentRunResult(
@@ -399,6 +552,8 @@ def run_software_factory(
                     summary=f"{agent.role} failed: {exc}",
                     error=str(exc),
                 )
+            if _is_cancelled() or res.error == "cancelled":
+                return _finish_cancelled(stage_title)
             if not res.success:
                 readme_text = _build_fallback_readme(user_request, summaries.get("qa_debugger", ""))
                 write_res = tools.write_file("README.md", readme_text)
@@ -418,26 +573,38 @@ def run_software_factory(
                     elapsed_sec=round(time.perf_counter() - writer_t0, 2),
                     artifacts_touched=["README.md"],
                 )
+        elif qa_command_denied:
+            if _is_cancelled():
+                return _finish_cancelled(stage_title)
+            res = AgentRunResult(
+                role=agent.role,
+                success=False,
+                summary="QA test execution cancelled or timed out.",
+                elapsed_sec=round(time.perf_counter() - stage_t0, 2),
+                error="command_approval_cancelled",
+            )
         else:
             res = agent.run(
                 task_prompt=stage_prompt,
                 on_event=on_event,
                 confirm_fn=confirm_fn,
+                cancel_event=cancel_event,
             )
 
+        if _is_cancelled() or res.error == "cancelled":
+            return _finish_cancelled(stage_title)
+
         # ── QA post-processing: anti-cheat + bounded Dev feedback loop ────
-        if stage_key == "qa_debugger":
-            # Anti-cheating guardrail: verify QA did not delete or weaken tests
-            qa_post_tests, qa_post_asserts = _count_tests_and_assertions()
-            if qa_post_tests < qa_pre_tests or qa_post_asserts < qa_pre_asserts:
-                rollback_msg = tools.undo_last_checkpoint()
-                cheat_msg = (
-                    f"[ANTI-CHEAT] QA stage reduced test methods "
-                    f"({qa_pre_tests} -> {qa_post_tests}) or assertion count "
-                    f"({qa_pre_asserts} -> {qa_post_asserts}). "
-                    "Tests must not be deleted or weakened to make them pass. "
-                    f"Workspace rolled back: {rollback_msg}"
-                )
+        if stage_key == "qa_debugger" and not qa_command_denied:
+            # Anti-cheating guardrail: verify QA did not delete, rename, or weaken pre-existing tests
+            cheat_msg = _check_anti_cheat_and_rollback(
+                qa_pre_ast_hashes,
+                qa_pre_tests,
+                qa_pre_asserts,
+                stage_start_commit,
+                context_label="QA stage",
+            )
+            if cheat_msg:
                 emit({"type": "anti_cheat_violation", "stage_key": stage_key, "detail": cheat_msg})
                 res = AgentRunResult(
                     role=agent.role,
@@ -450,10 +617,18 @@ def run_software_factory(
                 )
 
             elif not res.success:
+                if _is_cancelled():
+                    return _finish_cancelled(stage_title)
                 # QA failed legitimately (not anti-cheat) → try one bounded Developer repair pass
                 emit({"type": "tool_call", "stage_key": stage_key, "role": agent.role,
                       "tool": "run_command", "args": {"command": "python -m unittest discover -v"}})
-                verify_out = tools.run_command("python -m unittest discover -v", auto_approve=True)
+                tools.set_current_cancel_event(cancel_event)
+                try:
+                    verify_out = tools.run_command("python -m unittest discover -v", auto_approve=True)
+                finally:
+                    tools.set_current_cancel_event(None)
+                if _is_cancelled():
+                    return _finish_cancelled(stage_title)
                 emit({"type": "tool_result", "stage_key": stage_key, "role": agent.role,
                       "tool": "run_command", "result": verify_out})
 
@@ -488,35 +663,63 @@ def run_software_factory(
                         task_prompt=dev_repair_prompt,
                         on_event=on_event,
                         confirm_fn=confirm_fn,
+                        cancel_event=cancel_event,
                     )
+                    if _is_cancelled() or repair_res.error == "cancelled":
+                        return _finish_cancelled(stage_title)
                     emit({"type": "qa_feedback_loop_end",
                           "stage_key": stage_key,
                           "developer_success": repair_res.success,
                           "developer_summary": repair_res.summary})
 
-                    # Final verification after repair
-                    emit({"type": "tool_call", "stage_key": stage_key, "role": agent.role,
-                          "tool": "run_command", "args": {"command": "python -m unittest discover -v"}})
-                    final_out = tools.run_command("python -m unittest discover -v", auto_approve=True)
-                    emit({"type": "tool_result", "stage_key": stage_key, "role": agent.role,
-                          "tool": "run_command", "result": final_out})
-
-                    if _unittest_passed(final_out):
-                        res.success = True
-                        res.error = None
-                        res.summary = (
-                            f"Unit tests passed after Developer repair pass.\n{final_out}"
+                    repair_cheat_msg = _check_anti_cheat_and_rollback(
+                        qa_pre_ast_hashes,
+                        qa_pre_tests,
+                        qa_pre_asserts,
+                        stage_start_commit,
+                        context_label="QA/Developer repair pass",
+                    )
+                    if repair_cheat_msg:
+                        emit({"type": "anti_cheat_violation", "stage_key": stage_key, "detail": repair_cheat_msg})
+                        res = AgentRunResult(
+                            role=agent.role,
+                            success=False,
+                            summary=repair_cheat_msg,
+                            steps_used=res.steps_used + repair_res.steps_used,
+                            total_tokens=res.total_tokens + repair_res.total_tokens,
+                            elapsed_sec=round(time.perf_counter() - stage_t0, 2),
+                            error="anti_cheat_violation",
                         )
-                        res.steps_used += repair_res.steps_used
-                        res.total_tokens += repair_res.total_tokens
-                        res.artifacts_touched = sorted(set(
-                            res.artifacts_touched + repair_res.artifacts_touched
-                        ))
                     else:
-                        res.error = "qa_tests_still_failing_after_repair"
-                        res.summary = (
-                            f"Tests still failing after bounded Developer repair pass.\n{final_out}"
-                        )
+                        # Final verification after repair
+                        emit({"type": "tool_call", "stage_key": stage_key, "role": agent.role,
+                              "tool": "run_command", "args": {"command": "python -m unittest discover -v"}})
+                        tools.set_current_cancel_event(cancel_event)
+                        try:
+                            final_out = tools.run_command("python -m unittest discover -v", auto_approve=True)
+                        finally:
+                            tools.set_current_cancel_event(None)
+                        if _is_cancelled():
+                            return _finish_cancelled(stage_title)
+                        emit({"type": "tool_result", "stage_key": stage_key, "role": agent.role,
+                              "tool": "run_command", "result": final_out})
+
+                        if _unittest_passed(final_out):
+                            res.success = True
+                            res.error = None
+                            res.summary = (
+                                f"Unit tests passed after Developer repair pass.\n{final_out}"
+                            )
+                            res.steps_used += repair_res.steps_used
+                            res.total_tokens += repair_res.total_tokens
+                            res.artifacts_touched = sorted(set(
+                                res.artifacts_touched + repair_res.artifacts_touched
+                            ))
+                        else:
+                            res.error = "qa_tests_still_failing_after_repair"
+                            res.summary = (
+                                f"Tests still failing after bounded Developer repair pass.\n{final_out}"
+                            )
 
             res.elapsed_sec = round(time.perf_counter() - stage_t0, 2)
 
@@ -541,6 +744,8 @@ def run_software_factory(
                 approved = True  # no gate provided → auto-approve
 
             if not approved:
+                if _is_cancelled():
+                    return _finish_cancelled(stage_title)
                 # User cancelled the spec — stop the pipeline cleanly
                 cancel_res = AgentRunResult(
                     role=agent.role,
@@ -659,6 +864,9 @@ def run_quick_fix(
         }
 
     agents = create_sdlc_agents()
+    tools.checkpoint_workspace("stage_start: quick_fix")
+    stage_start_commit = tools.get_head_commit()
+    pre_ast_hashes = _snapshot_test_ast_hashes()
     pre_tests, pre_asserts = _count_tests_and_assertions()
     _write_qa_report(cleaned_error)
 
@@ -689,14 +897,14 @@ def run_quick_fix(
         confirm_fn=lambda _cmd: True,
     )
 
-    post_tests, post_asserts = _count_tests_and_assertions()
-    if post_tests < pre_tests or post_asserts < pre_asserts:
-        rollback_msg = tools.undo_last_checkpoint()
-        cheat_msg = (
-            f"[ANTI-CHEAT] Quick fix reduced test methods ({pre_tests} -> {post_tests}) "
-            f"or assertion count ({pre_asserts} -> {post_asserts}). "
-            f"Workspace rolled back: {rollback_msg}"
-        )
+    cheat_msg = _check_anti_cheat_and_rollback(
+        pre_ast_hashes,
+        pre_tests,
+        pre_asserts,
+        stage_start_commit,
+        context_label="Quick fix",
+    )
+    if cheat_msg:
         emit({"type": "anti_cheat_violation", "detail": cheat_msg})
         return {
             "status": "blocked",

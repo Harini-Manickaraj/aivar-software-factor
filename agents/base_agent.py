@@ -1,5 +1,6 @@
-﻿import json
+import json
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
@@ -43,13 +44,14 @@ class AgentRunResult:
 
 
 def _unittest_passed(output: str) -> bool:
-    """Return True only when unittest exited with 0 and actually executed at least one test."""
+    """Return True only when unittest exited with 0 on line 1 and executed at least one test."""
+    if not output:
+        return False
+    first_line = output.splitlines()[0].strip()
+    if not first_line.startswith("Exit Code: 0") or first_line != "Exit Code: 0":
+        return False
     lower = output.lower()
-    return (
-        "exit code: 0" in lower
-        and "ran 0 tests" not in lower
-        and "no tests ran" not in lower
-    )
+    return "ran 0 tests" not in lower and "no tests ran" not in lower
 
 
 def _truncate_output(text: str, max_chars: int = 3500) -> str:
@@ -63,25 +65,70 @@ def _truncate_output(text: str, max_chars: int = 3500) -> str:
     )
 
 
+def _has_function_call(content: types.Content) -> bool:
+    return any(getattr(p, "function_call", None) is not None for p in (content.parts or []))
+
+
+def _has_function_response(content: types.Content) -> bool:
+    return any(getattr(p, "function_response", None) is not None for p in (content.parts or []))
+
+
 def _trim_history(contents: List[types.Content], max_messages: int = 24) -> List[types.Content]:
-    """Keep initial user prompt and slice safely at a clean user text boundary."""
+    """Preserve initial prompt/context and trim older turns only on complete (model_fc, user_fr) pairs."""
     if len(contents) <= max_messages:
-        return contents
-    head = contents[:1]
-    tail = contents[-(max_messages - 1):]
-    while tail:
-        first = tail[0]
-        is_user_text = first.role == "user" and any(
-            getattr(p, "text", None) for p in (first.parts or [])
-        )
-        if is_user_text:
+        return list(contents)
+
+    head: List[types.Content] = list(contents[:1])
+    idx = 1
+    while idx < len(contents) and len(head) < max_messages - 2:
+        msg = contents[idx]
+        if msg.role == "model" and _has_function_call(msg):
             break
+        if msg.role == "user" and _has_function_response(msg):
+            break
+        if msg.role in ("system", "user") and any(getattr(p, "text", None) for p in (msg.parts or [])):
+            head.append(msg)
+            idx += 1
+        else:
+            break
+
+    turns: List[List[types.Content]] = []
+    while idx < len(contents):
+        msg = contents[idx]
+        if (
+            msg.role == "model"
+            and _has_function_call(msg)
+            and idx + 1 < len(contents)
+            and contents[idx + 1].role == "user"
+            and _has_function_response(contents[idx + 1])
+        ):
+            turns.append([msg, contents[idx + 1]])
+            idx += 2
+        elif msg.role == "user" and _has_function_response(msg):
+            idx += 1
+        else:
+            turns.append([msg])
+            idx += 1
+
+    budget = max_messages - len(head)
+    selected_rev: List[List[types.Content]] = []
+    used = 0
+    for turn in reversed(turns):
+        if used + len(turn) > budget:
+            break
+        selected_rev.append(turn)
+        used += len(turn)
+
+    tail = [m for turn in reversed(selected_rev) for m in turn]
+    while tail and tail[0].role == "user" and _has_function_response(tail[0]):
         tail.pop(0)
     return head + tail
 
 
 class SpecializedAgent:
     """Bounded ReAct agent restricted to a role-specific subset of sandboxed tools."""
+
+    _trim_history = staticmethod(_trim_history)
 
     def __init__(
         self,
@@ -142,6 +189,7 @@ class SpecializedAgent:
         task_prompt: str,
         on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
         confirm_fn: Optional[Callable[[str], bool]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> AgentRunResult:
         api_key = os.getenv("GEMINI_API_KEY", "").strip()
         if not api_key:
@@ -167,10 +215,24 @@ class SpecializedAgent:
             if on_event:
                 on_event({"role": self.role, **payload})
 
+        def _cancelled_result(steps: int) -> AgentRunResult:
+            return AgentRunResult(
+                role=self.role,
+                success=False,
+                summary=f"{self.role} cancelled by user.",
+                steps_used=steps,
+                total_tokens=total_tokens,
+                elapsed_sec=round(time.time() - start_time, 2),
+                artifacts_touched=sorted(set(artifacts_touched)),
+                error="cancelled",
+            )
+
         emit({"type": "agent_start", "message": f"{self.role} started."})
 
         for step in range(1, self.max_steps + 1):
-            contents = _trim_history(contents)
+            if cancel_event is not None and cancel_event.is_set():
+                return _cancelled_result(step - 1)
+            contents = self._trim_history(contents)
             try:
                 response = self._call_gemini(client, contents, tool_decls)
             except Exception as exc:
@@ -214,6 +276,8 @@ class SpecializedAgent:
 
             response_parts: List[types.Part] = []
             for fc in fn_calls:
+                if cancel_event is not None and cancel_event.is_set():
+                    return _cancelled_result(step)
                 fn_name = fc.name
                 fn_args = dict(fc.args) if fc.args else {}
                 sig = f"{fn_name}:{json.dumps(fn_args, sort_keys=True)}"
@@ -235,22 +299,37 @@ class SpecializedAgent:
                             if not confirm_fn(cmd):
                                 result_str = "Command cancelled by user."
                             else:
-                                result_str = tools.run_command(cmd, auto_approve=True)
+                                tools.set_current_cancel_event(cancel_event)
+                                try:
+                                    result_str = tools.run_command(cmd, auto_approve=True)
+                                finally:
+                                    tools.set_current_cancel_event(None)
                         else:
                             tools.set_current_role(self.role)
+                            tools.set_current_cancel_event(cancel_event)
                             try:
                                 result_str = str(TOOL_REGISTRY[fn_name](**fn_args))
                             finally:
+                                tools.set_current_cancel_event(None)
                                 tools.set_current_role(None)
                     except PermissionError as exc:
                         result_str = str(exc)
                     except Exception as exc:
                         result_str = f"Tool execution error in {fn_name}: {exc}"
 
+                if cancel_event is not None and cancel_event.is_set():
+                    return _cancelled_result(step)
+
                 if fn_name in ("write_file", "edit_file") and "file_path" in fn_args:
                     artifacts_touched.append(str(fn_args["file_path"]))
                     if self.role == "QA & Debugger" and str(fn_args["file_path"]).endswith(".py"):
-                        auto_test = tools.run_command("python -m unittest discover -v", auto_approve=True)
+                        tools.set_current_cancel_event(cancel_event)
+                        try:
+                            auto_test = tools.run_command("python -m unittest discover -v", auto_approve=True)
+                        finally:
+                            tools.set_current_cancel_event(None)
+                        if cancel_event is not None and cancel_event.is_set():
+                            return _cancelled_result(step)
                         if _unittest_passed(auto_test):
                             result_str += f"\n\n[Auto-Test Verification]\n{auto_test}"
                             trimmed_obs = _truncate_output(result_str)

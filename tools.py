@@ -1,9 +1,13 @@
-﻿import difflib
+import difflib
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -16,14 +20,42 @@ _SENSITIVE_ENV_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Strict cross-platform allowlist of environment variables exposed to child processes.
+_SAFE_ENV_ALLOWLIST = frozenset({
+    "PATH",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "WINDIR",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+    "LANG",
+    "LC_ALL",
+    "PYTHONPATH",
+    "PYTHONIOENCODING",
+    "PYTHONUTF8",
+    "VIRTUAL_ENV",
+})
 
-def _make_safe_env() -> dict:
-    """Return a copy of os.environ with all credential variables stripped."""
-    return {
-        k: v
-        for k, v in os.environ.items()
-        if not _SENSITIVE_ENV_RE.match(k)
-    }
+
+def _make_safe_env() -> dict[str, str]:
+    """Return a minimal allowlisted environment with the active Python interpreter on PATH."""
+    safe: dict[str, str] = {}
+    for k, v in os.environ.items():
+        upper_k = k.upper()
+        if upper_k in _SAFE_ENV_ALLOWLIST and not _SENSITIVE_ENV_RE.match(k):
+            safe[upper_k] = v
+
+    py_dir = os.path.dirname(sys.executable)
+    if py_dir:
+        existing_path = safe.get("PATH", "")
+        parts = [p for p in existing_path.split(os.pathsep) if p] if existing_path else []
+        norm_py_dir = os.path.normcase(py_dir)
+        filtered = [p for p in parts if os.path.normcase(p) != norm_py_dir]
+        safe["PATH"] = os.pathsep.join([py_dir, *filtered]) if filtered else py_dir
+    return safe
 
 BASE_DIR = Path(__file__).resolve().parent
 WORKSPACE_DIR = (BASE_DIR / "workspace").resolve()
@@ -53,7 +85,7 @@ def load_app_env() -> Path:
 
 def _is_env_name(name: str) -> bool:
     """Return True if a filename/segment is .env or .env.* (case-insensitive)."""
-    lower = name.lower()
+    lower = name.rstrip(". ").lower()
     return lower == ".env" or lower.startswith(".env.")
 
 
@@ -65,8 +97,9 @@ def _is_blocked_env_path(resolved_target: Path) -> bool:
         return True
     if resolved_target == resolve_env_file():
         return True
-    if resolved_target.is_relative_to(WORKSPACE_DIR):
-        for part in resolved_target.relative_to(WORKSPACE_DIR).parts:
+    ws_root = WORKSPACE_DIR.resolve()
+    if resolved_target.is_relative_to(ws_root):
+        for part in resolved_target.relative_to(ws_root).parts:
             if _is_env_name(part):
                 return True
     return False
@@ -91,10 +124,21 @@ COMMAND_DENYLIST = [
 _ROLE_WRITE_PREFIXES: dict[str, list[str] | None] = {
     "Product Analyst":    [".factory/01_"],
     "System Architect":   [".factory/02_", ".factory/03_tasks"],
-    "Senior Developer":   None,          # custom check: allow any EXCEPT .factory/ and test_ deletion
-    "QA & Debugger":      None,          # custom check: allow test_*, .factory/04_, and bug fixes; never delete tests
+    "Senior Developer":   None,          # custom check: allow any EXCEPT .factory/ and existing test_* overwrites
+    "QA & Debugger":      None,          # custom check: allow .factory/04_ and non-test bug fixes; block test_* writes/deletes
     "Technical Writer":   ["README.md", "docs/"],
 }
+
+
+def _normalize_workspace_rel_path(file_path: str) -> str:
+    """Resolve `file_path` inside WORKSPACE_DIR and return normalized POSIX relative path."""
+    resolved = _safe_path(file_path)
+    ws_root = WORKSPACE_DIR.resolve()
+    rel_parts = resolved.relative_to(ws_root).parts
+    norm_parts = [part.rstrip(". ") for part in rel_parts]
+    if not norm_parts or any(not part for part in norm_parts):
+        raise PermissionError(f"[PERMISSION DENIED] Invalid workspace path '{file_path}'.")
+    return Path(*norm_parts).as_posix()
 
 
 def check_write_permission(role: str, file_path: str, operation: str = "write") -> None:
@@ -106,18 +150,21 @@ def check_write_permission(role: str, file_path: str, operation: str = "write") 
         file_path:  Workspace-relative path being written.
         operation:  "write" or "delete" (delete has stricter rules for QA).
     """
+    resolved = _safe_path(file_path)
+    norm_rel = _normalize_workspace_rel_path(file_path)
+    cf_rel = norm_rel.casefold()
+    cf_name = norm_rel.rsplit("/", 1)[-1].casefold()
     prefixes = _ROLE_WRITE_PREFIXES.get(role)
 
     # --- Senior Developer: cannot touch .factory/ files ---
     if role == "Senior Developer":
-        if file_path.startswith(".factory/"):
+        if cf_rel == ".factory" or cf_rel.startswith(".factory/"):
             raise PermissionError(
                 f"[PERMISSION DENIED] Role '{role}' cannot write to '.factory/' paths."
             )
-        name = file_path.rsplit("/", 1)[-1]
-        if name.startswith("test_"):
-            target = WORKSPACE_DIR / file_path
-            if target.exists():
+        if cf_name.startswith("test_"):
+            norm_target = WORKSPACE_DIR.resolve() / norm_rel
+            if resolved.exists() or norm_target.exists():
                 raise PermissionError(
                     f"[PERMISSION DENIED] Role '{role}' cannot modify or overwrite existing "
                     f"test file '{file_path}' (only initial creation is permitted; QA owns tests afterwards)."
@@ -126,27 +173,32 @@ def check_write_permission(role: str, file_path: str, operation: str = "write") 
 
     # --- QA & Debugger: special logic ---
     if role == "QA & Debugger":
-        # On DELETE operations, never allow removing test_*.py files
-        if operation == "delete":
-            name = file_path.rsplit("/", 1)[-1]
-            if name.startswith("test_"):
-                raise PermissionError(
-                    f"[PERMISSION DENIED] Role '{role}' cannot delete test files ('{file_path}')."
-                )
-        # QA can write to test_* files, .factory/04_*, and source bug-fix files
-        # It must NOT create or modify .factory/01_ or .factory/02_ docs
-        for forbidden_prefix in (".factory/01_", ".factory/02_"):
-            if file_path.startswith(forbidden_prefix):
-                raise PermissionError(
-                    f"[PERMISSION DENIED] Role '{role}' cannot modify '{file_path}'."
-                )
+        # Never allow creating, modifying, overwriting, or deleting test_* files
+        if cf_name.startswith("test_"):
+            raise PermissionError(
+                f"[PERMISSION DENIED] Role '{role}' cannot modify, create, or delete test file "
+                f"'{file_path}'. Fix the bug in the implementation source file or write "
+                "'.factory/04_qa_report.md' so the Stage 4 Developer repair pass can resolve it."
+            )
+        # QA can write to .factory/04_* and non-test source bug-fix files
+        # It must NOT create or modify .factory/01_, .factory/02_, or .factory/03_ docs
+        if cf_rel == ".factory" or (
+            cf_rel.startswith(".factory/") and not cf_rel.startswith(".factory/04_")
+        ):
+            raise PermissionError(
+                f"[PERMISSION DENIED] Role '{role}' cannot modify '{file_path}'."
+            )
         return
 
     # --- Roles with explicit prefix allowlists ---
     if prefixes is None:
         return  # no restriction
     for prefix in prefixes:
-        if file_path.startswith(prefix):
+        cf_prefix = prefix.casefold()
+        if prefix == "README.md":
+            if cf_rel == cf_prefix:
+                return
+        elif cf_rel.startswith(cf_prefix):
             return
     raise PermissionError(
         f"[PERMISSION DENIED] Role '{role}' is not allowed to write to '{file_path}'. "
@@ -154,8 +206,9 @@ def check_write_permission(role: str, file_path: str, operation: str = "write") 
     )
 
 
-# Active role for the current tool call (injected by base_agent.py before each dispatch)
+# Active role and cancel event for the current tool call (injected by base_agent.py)
 _CURRENT_ROLE: str | None = None
+_TOOL_CONTEXT = threading.local()
 
 
 def _get_current_role() -> str | None:
@@ -166,6 +219,15 @@ def set_current_role(role: str | None) -> None:
     """Called by base_agent before dispatching write_file / edit_file."""
     global _CURRENT_ROLE
     _CURRENT_ROLE = role
+
+
+def _get_current_cancel_event() -> threading.Event | None:
+    return getattr(_TOOL_CONTEXT, "cancel_event", None)
+
+
+def set_current_cancel_event(cancel_event: threading.Event | None) -> None:
+    """Called by base_agent before dispatching run_command."""
+    _TOOL_CONTEXT.cancel_event = cancel_event
 
 
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -182,17 +244,18 @@ def _safe_path(file_path: str) -> Path:
     if not file_path or not file_path.strip():
         raise ValueError("File path cannot be empty.")
 
-    raw_target = WORKSPACE_DIR / file_path
+    ws_root = WORKSPACE_DIR.resolve()
+    raw_target = ws_root / file_path
     for parent in [raw_target, *raw_target.parents]:
-        if parent == WORKSPACE_DIR:
+        if parent == ws_root:
             break
         if parent.is_symlink():
             raise ValueError(f"Access denied: Symlinks are not allowed ({parent.name}).")
 
     resolved_target = raw_target.resolve()
-    if not resolved_target.is_relative_to(WORKSPACE_DIR):
+    if not resolved_target.is_relative_to(ws_root):
         raise ValueError(f"Access denied: '{file_path}' escapes the workspace sandbox.")
-    if resolved_target == WORKSPACE_DIR / ".git" or (WORKSPACE_DIR / ".git") in resolved_target.parents:
+    if resolved_target == ws_root / ".git" or (ws_root / ".git") in resolved_target.parents:
         raise ValueError("Access denied: Direct access to workspace .git metadata is blocked.")
     if _is_blocked_env_path(resolved_target):
         raise ValueError("Access denied: Direct access to .env files is blocked.")
@@ -202,6 +265,91 @@ def _safe_path(file_path: str) -> Path:
 def _rm_readonly(func, path, _):
     os.chmod(path, stat.S_IWRITE)
     func(path)
+
+
+def _kill_windows_tree_kernel32(root_pid: int) -> None:
+    """Fallback Windows process-tree terminator using kernel32 toolhelp snapshot."""
+    import ctypes
+    import ctypes.wintypes as wintypes
+
+    th32cs_snapprocess = 0x00000002
+    process_terminate = 0x0001
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32 = ctypes.windll.kernel32
+    snap = kernel32.CreateToolhelp32Snapshot(th32cs_snapprocess, 0)
+    if snap == wintypes.HANDLE(-1).value:
+        return
+
+    children: dict[int, list[int]] = {}
+    try:
+        entry = PROCESSENTRY32W(dwSize=ctypes.sizeof(PROCESSENTRY32W))
+        if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+            while True:
+                children.setdefault(entry.th32ParentProcessID, []).append(entry.th32ProcessID)
+                if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                    break
+    finally:
+        kernel32.CloseHandle(snap)
+
+    tree: list[int] = []
+    stack = [root_pid]
+    seen = set()
+    while stack:
+        pid = stack.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        tree.append(pid)
+        stack.extend(children.get(pid, []))
+
+    for pid in reversed(tree):
+        handle = kernel32.OpenProcess(process_terminate, False, pid)
+        if handle:
+            try:
+                kernel32.TerminateProcess(handle, 1)
+            finally:
+                kernel32.CloseHandle(handle)
+
+
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    """Terminate a subprocess and all of its child processes cleanly."""
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            res = subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=3,
+                check=False,
+            )
+            if res.returncode != 0:
+                _kill_windows_tree_kernel32(proc.pid)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (ProcessLookupError, subprocess.TimeoutExpired, OSError):
+        if os.name == "nt":
+            _kill_windows_tree_kernel32(proc.pid)
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
 
 
 def _git(*args: str) -> subprocess.CompletedProcess:
@@ -275,6 +423,38 @@ def undo_last_checkpoint() -> str:
     _git("reset", "--hard", f"HEAD~{steps_back}")
     _git("clean", "-fd")
     return f"Rolled back workspace to checkpoint: {commits[steps_back]}"
+
+
+def get_head_commit() -> str | None:
+    """Return the current HEAD commit SHA inside workspace/.git, or None if unavailable."""
+    git_dir = WORKSPACE_DIR / ".git"
+    if not git_dir.exists():
+        return None
+    res = _git("rev-parse", "HEAD")
+    if res.returncode != 0:
+        return None
+    return res.stdout.strip() or None
+
+
+def rollback_to_commit(commit_hash: str, exclude_factory: bool = True) -> str:
+    """Atomically roll back workspace to `commit_hash` and clean untracked files."""
+    if not commit_hash or not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit_hash):
+        raise ValueError(f"Invalid commit hash: {commit_hash!r}")
+    git_dir = WORKSPACE_DIR / ".git"
+    if not git_dir.exists():
+        return "Nothing to roll back: workspace git repository is uninitialized."
+    probe = _git("rev-parse", "--is-inside-work-tree")
+    if probe.returncode != 0 or probe.stdout.strip() != "true":
+        return "Nothing to roll back: workspace checkpoint repository is uninitialized."
+
+    reset_res = _git("reset", "--hard", commit_hash)
+    if reset_res.returncode != 0:
+        raise RuntimeError(f"git reset failed: {reset_res.stderr.strip()}")
+    clean_args = ["clean", "-fd"]
+    if exclude_factory:
+        clean_args.extend(["-e", ".factory/", "-e", ".factory"])
+    _git(*clean_args)
+    return f"Rolled back workspace to commit {commit_hash[:12]}"
 
 
 def list_files(directory: str = ".") -> str:
@@ -443,22 +623,74 @@ def run_command(command: str, auto_approve: bool = False) -> str:
         if approval != "y":
             return "Command cancelled by user."
 
+    cancel_ev = _get_current_cancel_event()
+    if cancel_ev is not None and cancel_ev.is_set():
+        return "Command cancelled by user."
+
     try:
-        result = subprocess.run(
-            command,
-            shell=True,
-            cwd=str(WORKSPACE_DIR),
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env=_make_safe_env(),
-        )
-        output = f"Exit Code: {result.returncode}\n"
-        if result.stdout:
-            output += f"STDOUT:\n{result.stdout}\n"
-        if result.stderr:
-            output += f"STDERR:\n{result.stderr}\n"
+        safe_env = _make_safe_env()
+        if cancel_ev is None:
+            result = subprocess.run(
+                command,
+                shell=True,
+                cwd=str(WORKSPACE_DIR),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env=safe_env,
+            )
+            returncode = result.returncode
+            stdout = result.stdout
+            stderr = result.stderr
+        else:
+            popen_kwargs: dict = {
+                "shell": True,
+                "cwd": str(WORKSPACE_DIR),
+                "stdin": subprocess.DEVNULL,
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.PIPE,
+                "text": True,
+                "env": safe_env,
+            }
+            if os.name == "nt":
+                popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
+                popen_kwargs["start_new_session"] = True
+            proc = subprocess.Popen(command, **popen_kwargs)
+            comm_result: dict[str, str] = {}
+            comm_done = threading.Event()
+
+            def _reader() -> None:
+                try:
+                    out_s, err_s = proc.communicate()
+                    comm_result["stdout"] = out_s or ""
+                    comm_result["stderr"] = err_s or ""
+                except Exception:
+                    pass
+                finally:
+                    comm_done.set()
+
+            threading.Thread(target=_reader, daemon=True).start()
+            deadline = time.monotonic() + 60.0
+            while not comm_done.wait(timeout=0.05):
+                if cancel_ev.is_set():
+                    _kill_process_tree(proc)
+                    comm_done.wait(timeout=1.0)
+                    return "Command cancelled by user."
+                if time.monotonic() >= deadline:
+                    _kill_process_tree(proc)
+                    comm_done.wait(timeout=1.0)
+                    return "Error: Command timed out after 60 seconds."
+            returncode = proc.returncode if proc.returncode is not None else -1
+            stdout = comm_result.get("stdout", "")
+            stderr = comm_result.get("stderr", "")
+
+        output = f"Exit Code: {returncode}\n"
+        if stdout:
+            output += f"STDOUT:\n{stdout}\n"
+        if stderr:
+            output += f"STDERR:\n{stderr}\n"
         return _truncate(output)
     except subprocess.TimeoutExpired:
         return "Error: Command timed out after 60 seconds."

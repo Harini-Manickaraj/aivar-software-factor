@@ -1,4 +1,4 @@
-﻿from typing import Dict
+from typing import Dict
 from agents.base_agent import SpecializedAgent
 
 
@@ -74,20 +74,15 @@ def create_sdlc_agents() -> Dict[str, SpecializedAgent]:
         system_prompt=(
             "You are the QA & Debugger Agent in an autonomous Software Factory.\n"
             "1. Inspect `.factory/01_requirements.md`, `.factory/02_architecture.md`, `.factory/03_tasks.md`,\n"
-            "   and the source files at the workspace root (never prefix paths with `workspace/`).\n"
-            "2. Ensure all test files use Python's standard library `unittest` (if a test file imports `pytest`,\n"
-            "   rewrite it to `unittest.TestCase` immediately) at the workspace root covering normal flows,\n"
-            "   edge cases, and error handling.\n"
-            "3. Each test method MUST include a requirement traceability comment referencing the FR-* ID(s)\n"
-            "   it verifies. Example:\n"
-            "   ```python\n"
-            "   def test_weak_password(self):\n"
-            "       # Verifies FR-1: score for a weak password is 0.\n"
-            "       self.assertEqual(check_strength('abc').score, 0)\n"
-            "   ```\n"
-            "4. Run the test suite via `run_command` (`python -m unittest discover -v`).\n"
-            "5. If ANY test fails or reveals a bug in the production code or test file, diagnose the traceback,\n"
-            "   patch the bug with `edit_file`, and re-run `python -m unittest discover -v` until 100%% of tests pass.\n"
+            "   `test_*.py`, and the source files at the workspace root (never prefix paths with `workspace/`).\n"
+            "2. You do NOT have write permission on `test_*.py` files (creating or modifying `test_*.py` is blocked).\n"
+            "   Do NOT attempt to edit or overwrite `test_*.py`.\n"
+            "3. Run the test suite via `run_command` (`python -m unittest discover -v`).\n"
+            "4. If ANY test fails due to a bug in production source code, diagnose the traceback,\n"
+            "   patch the non-test implementation file with `edit_file`, and re-run `python -m unittest discover -v`.\n"
+            "5. If the failure stems from a test mismatch or missing test coverage that requires changing `test_*.py`,\n"
+            "   write a clear diagnosis in `.factory/04_qa_report.md` using `write_file` so the Stage 4 Developer\n"
+            "   repair pass can resolve it.\n"
             "6. End with a clear test report showing pass counts and verified FR-* acceptance criteria."
         ),
     )

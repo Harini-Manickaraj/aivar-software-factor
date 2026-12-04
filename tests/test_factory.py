@@ -1,5 +1,10 @@
-﻿import json
+import json
 import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -29,10 +34,17 @@ def _mock_text_response(text: str) -> types.GenerateContentResponse:
 
 class TestAgenticSoftwareFactory(unittest.TestCase):
     def setUp(self):
-        web_server.reset_workspace()
+        self._orig_workspace_dir = tools.WORKSPACE_DIR
+        self._temp_dir = Path(tempfile.mkdtemp(prefix="aivar_test_ws_")).resolve()
+        tools.WORKSPACE_DIR = self._temp_dir
 
     def tearDown(self):
-        web_server.reset_workspace()
+        tools.WORKSPACE_DIR = self._orig_workspace_dir
+        shutil.rmtree(self._temp_dir, onerror=tools._rm_readonly)
+
+    @staticmethod
+    def _auth_headers() -> dict[str, str]:
+        return {"X-AIVAR-Token": web_server.SESSION_TOKEN}
 
     def test_role_least_privilege_permissions(self):
         agents = create_sdlc_agents()
@@ -59,12 +71,11 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
             # Stage 2: Architect
             _mock_fn_response("write_file", {"file_path": ".factory/02_architecture.md", "content": "# Architecture\nModule: calc.py"}),
             _mock_text_response("Architecture complete."),
-            # Stage 3: Developer
+            # Stage 3: Developer (writes source + test suite)
             _mock_fn_response("write_file", {"file_path": "calc.py", "content": "def add(a, b):\n    return a + b\n"}),
-            _mock_text_response("Implementation complete."),
-            # Stage 4: QA & Debugger
             _mock_fn_response("write_file", {"file_path": "test_calc.py", "content": "import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2, 3), 5)\n"}),
-            _mock_fn_response("run_command", {"command": "python -m unittest discover -v"}),
+            _mock_text_response("Implementation complete."),
+            # Stage 4: QA & Debugger runs deterministically and passes on pre-flight
             # Stage 5: Technical Writer
             _mock_fn_response("write_file", {"file_path": "README.md", "content": "# Calc\nVerified module."}),
             _mock_text_response("Documentation complete."),
@@ -98,7 +109,11 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         traversal = client.get("/api/file", params={"path": "../.env"})
         self.assertEqual(traversal.status_code, 403)
 
-        empty_start = client.post("/api/factory/start", json={"prompt": "   "})
+        empty_start = client.post(
+            "/api/factory/start",
+            json={"prompt": "   "},
+            headers=self._auth_headers(),
+        )
         self.assertEqual(empty_start.status_code, 400)
 
     # -------------------------------------------------------------------------
@@ -129,7 +144,7 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
                          "GOOGLE_API_KEY must be stripped from subprocess env")
 
     def test_run_command_also_strips_star_key_secret_token_vars(self):
-        """Variables matching *_KEY, *_SECRET, *_TOKEN patterns must be stripped."""
+        """Strict allowlist must strip *_KEY, *_SECRET, *_TOKEN and non-allowlisted vars."""
         captured_env = {}
 
         import subprocess as _sp
@@ -143,14 +158,16 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
                 "MY_API_KEY": "v1",
                 "DB_SECRET": "v2",
                 "AUTH_TOKEN": "v3",
-                "NORMAL_VAR": "keep_me",
+                "DATABASE_URL": "postgres://secret",
+                "LANG": "C.UTF-8",
             }):
                 tools.run_command("echo hello", auto_approve=True)
 
         self.assertNotIn("MY_API_KEY", captured_env)
         self.assertNotIn("DB_SECRET", captured_env)
         self.assertNotIn("AUTH_TOKEN", captured_env)
-        self.assertIn("NORMAL_VAR", captured_env)
+        self.assertNotIn("DATABASE_URL", captured_env)
+        self.assertEqual(captured_env.get("LANG"), "C.UTF-8")
 
     def test_analyst_cannot_write_python_files(self):
         """Product Analyst role must be blocked from writing .py files."""
@@ -265,24 +282,16 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
                         "Anti-cheat should detect assertion count decreased")
         test_file.unlink()
 
-    def test_workspace_run_requires_confirm_execution(self):
-        """POST /api/workspace/run must return 403 without confirm_execution: true."""
-        client = TestClient(web_server.app)
-        res = client.post(
-            "/api/workspace/run",
-            json={"command": "echo hello", "confirm_execution": False},
-        )
-        self.assertEqual(res.status_code, 403)
-
-    def test_workspace_run_allowed_with_confirm_execution(self):
-        """POST /api/workspace/run should run with confirm_execution: true."""
+    def test_dead_workspace_run_endpoint_removed(self):
+        """Dead POST /api/workspace/run endpoint must be removed (returns 404)."""
         client = TestClient(web_server.app)
         res = client.post(
             "/api/workspace/run",
             json={"command": "echo hello", "confirm_execution": True},
+            headers=self._auth_headers(),
         )
-        self.assertEqual(res.status_code, 200)
-        self.assertIn("exit_code", res.json())
+        self.assertEqual(res.status_code, 404)
+        self.assertFalse(hasattr(web_server, "WorkspaceRunRequest"))
 
     def test_workspace_preview_csp_header(self):
         """GET /workspace-preview/<file> must return CSP sandbox allow-scripts header."""
@@ -357,13 +366,11 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
                 "content": "- [ ] Task 1 (FR-1): Implement add in calc.py",
             }),
             _mock_text_response("Architecture complete."),
-            # Stage 3: Developer
+            # Stage 3: Developer (writes source + test suite)
             _mock_fn_response("write_file", {
                 "file_path": "calc.py",
                 "content": "def add(a, b):\n    return a + b\n",
             }),
-            _mock_text_response("Implementation complete."),
-            # Stage 4: QA — write test then run
             _mock_fn_response("write_file", {
                 "file_path": "test_calc.py",
                 "content": (
@@ -374,7 +381,8 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
                     "        self.assertEqual(add(2, 3), 5)\n"
                 ),
             }),
-            _mock_fn_response("run_command", {"command": "python -m unittest discover -v"}),
+            _mock_text_response("Implementation complete."),
+            # Stage 4: QA runs deterministically and passes on pre-flight
             # Stage 5: Technical Writer
             _mock_fn_response("write_file", {
                 "file_path": "README.md",
@@ -582,30 +590,35 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         traversal = client.post(
             "/api/workspace/save",
             json={"path": "../evil.py", "content": "print('hack')"},
+            headers=self._auth_headers(),
         )
         self.assertEqual(traversal.status_code, 403)
 
         factory_write = client.post(
             "/api/workspace/save",
             json={"path": ".factory/01_requirements.md", "content": "# Tampered"},
+            headers=self._auth_headers(),
         )
         self.assertEqual(factory_write.status_code, 403)
 
         exe_write = client.post(
             "/api/workspace/save",
             json={"path": "payload.exe", "content": "MZ"},
+            headers=self._auth_headers(),
         )
         self.assertEqual(exe_write.status_code, 403)
 
         env_write = client.post(
             "/api/workspace/save",
             json={"path": ".env", "content": "GEMINI_API_KEY=leak"},
+            headers=self._auth_headers(),
         )
         self.assertEqual(env_write.status_code, 403)
 
         dot_env_ext = client.post(
             "/api/workspace/save",
             json={"path": "local.env", "content": "SECRET=1"},
+            headers=self._auth_headers(),
         )
         self.assertEqual(dot_env_ext.status_code, 403)
 
@@ -619,6 +632,7 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         res = client.post(
             "/api/workspace/save",
             json={"path": "calc.py", "content": "x = 42  # café\n"},
+            headers=self._auth_headers(),
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json(), {"status": "saved", "path": "calc.py"})
@@ -638,7 +652,7 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         client = TestClient(web_server.app)
         with self.assertRaises(WebSocketDisconnect) as ctx:
             with client.websocket_connect(
-                "/ws/terminal",
+                f"/ws/terminal?token={web_server.SESSION_TOKEN}",
                 headers={"Origin": "https://evil.example.com"},
             ):
                 pass
@@ -658,7 +672,7 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         client = TestClient(web_server.app)
         with patch.dict("os.environ", {"GEMINI_API_KEY": "super-secret-terminal-key"}):
             with client.websocket_connect(
-                "/ws/terminal",
+                f"/ws/terminal?token={web_server.SESSION_TOKEN}",
                 headers={"Origin": "http://127.0.0.1:8000"},
             ) as ws:
                 ws.send_json({"type": "start", "command": "python -u arithmetic.py"})
@@ -699,7 +713,7 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         )
         client = TestClient(web_server.app)
         with client.websocket_connect(
-            "/ws/terminal",
+            f"/ws/terminal?token={web_server.SESSION_TOKEN}",
             headers={"Origin": "http://localhost:8000"},
         ) as ws:
             ws.send_json({"type": "start", "command": "python -u sleeper.py"})
@@ -762,6 +776,7 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
             res = client.post(
                 "/api/workspace/fix",
                 json={"error_output": "FAIL: test_add\nAssertionError: -1 != 5", "target_file": "calc.py"},
+                headers=self._auth_headers(),
             )
 
         self.assertEqual(res.status_code, 200)
@@ -781,6 +796,7 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
             res = client.post(
                 "/api/workspace/fix",
                 json={"error_output": "AssertionError: 1 != 2", "target_file": "calc.py"},
+                headers=self._auth_headers(),
             )
             self.assertEqual(res.status_code, 409)
         finally:
@@ -819,7 +835,7 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
 
         with patch.dict("os.environ", {"GEMINI_API_KEY": "test-dummy-key"}), patch(
             "agents.base_agent.SpecializedAgent._call_gemini", new=fake_call_gemini
-        ):
+        ), patch("tools.check_write_permission", lambda *a, **kw: None):
             result = run_quick_fix("AssertionError: -1 != 5", target_file="test_calc.py")
 
         self.assertEqual(result["status"], "blocked")
@@ -840,8 +856,8 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         self.assertEqual(get_evil.status_code, 403)
 
         post_text_plain = client.post(
-            "/api/workspace/run",
-            content='{"command":"echo hi","confirm_execution":true}',
+            "/api/reset",
+            content='{}',
             headers={"Origin": "https://evil.com", "Content-Type": "text/plain"},
         )
         self.assertEqual(post_text_plain.status_code, 403)
@@ -929,6 +945,563 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         finally:
             web_server.SESSIONS.clear()
             web_server.SESSIONS.update(original)
+
+    # -------------------------------------------------------------------------
+    # Phase 1 Safety, Data Integrity & Core Bug Fix Tests
+    # -------------------------------------------------------------------------
+
+    def test_role_acl_blocks_windows_case_folded_traversal_and_trailing_dots(self):
+        """check_write_permission must resolve paths first, normalize trailing dots/spaces, and casefold."""
+        # Case-folded .Factory/ bypasses
+        for role in ("Senior Developer", "QA & Debugger", "Technical Writer"):
+            with self.assertRaises(PermissionError):
+                tools.check_write_permission(role, ".Factory/01_requirements.md")
+            with self.assertRaises(PermissionError):
+                tools.check_write_permission(role, "./.factory/01_requirements.md")
+            with self.assertRaises(PermissionError):
+                tools.check_write_permission(role, ".factory /01_requirements.md.")
+
+        # Product Analyst can write normalized ./.factory/01_requirements.md and .Factory/01_requirements.md
+        tools.check_write_permission("Product Analyst", "./.factory/01_requirements.md")
+        tools.check_write_permission("Product Analyst", ".Factory/01_requirements.md")
+
+        # Traversal escapes inside workspace must be blocked
+        with self.assertRaises(PermissionError):
+            tools.check_write_permission("Product Analyst", ".factory/01_x/../../evil.py")
+        with self.assertRaises(PermissionError):
+            tools.check_write_permission("System Architect", ".factory/02_x/../../evil.py")
+        with self.assertRaises(PermissionError):
+            tools.check_write_permission("Technical Writer", "docs/../hack.py")
+        with self.assertRaises(PermissionError):
+            tools.check_write_permission("Technical Writer", "README.md.py")
+
+        # Case-folded test deletion blocked for QA
+        with self.assertRaises(PermissionError):
+            tools.check_write_permission("QA & Debugger", "Test_calc.py.", operation="delete")
+
+    def test_hitl_command_approval_routing_and_timeout_event(self):
+        """approve_command must route to cmd_approved when pending_gate=='command' and emit approval_timeout on timeout."""
+        ws = tools.WORKSPACE_DIR
+        (ws / ".factory").mkdir(parents=True, exist_ok=True)
+        (ws / ".factory" / "01_requirements.md").write_text("# Req\nFR-1", encoding="utf-8")
+        (ws / ".factory" / "02_architecture.md").write_text("# Arch\ncalc.py", encoding="utf-8")
+        (ws / ".factory" / "03_tasks.md").write_text("- [ ] Task 1", encoding="utf-8")
+        (ws / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+        (ws / "test_calc.py").write_text(
+            "import unittest\nfrom calc import add\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_add(self): self.assertEqual(add(2, 3), 5)\n",
+            encoding="utf-8",
+        )
+
+        def fake_call_gemini(self_agent, client, contents, tool_config):
+            return _mock_text_response(f"{self_agent.role} complete.")
+
+        with TestClient(web_server.app) as client:
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "test-dummy-key"}), patch(
+                "agents.base_agent.SpecializedAgent._call_gemini", new=fake_call_gemini
+            ):
+                start_res = client.post(
+                    "/api/factory/start",
+                    json={
+                        "prompt": "Verify calc.py",
+                        "auto_approve_tests": False,
+                        "iterate": True,
+                        "pause_after_spec": False,
+                    },
+                    headers=self._auth_headers(),
+                )
+                self.assertEqual(start_res.status_code, 200)
+                sid = start_res.json()["session_id"]
+
+                # Wait briefly until session reaches command approval gate
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    sess = web_server.SESSIONS.get(sid, {})
+                    if sess.get("pending_gate") == "command":
+                        break
+                    time.sleep(0.02)
+
+                self.assertEqual(web_server.SESSIONS[sid]["pending_gate"], "command")
+
+                approve_res = client.post(
+                    f"/api/factory/approve/{sid}",
+                    json={"approved": True},
+                    headers=self._auth_headers(),
+                )
+                self.assertEqual(approve_res.status_code, 200)
+                self.assertEqual(approve_res.json()["gate"], "command")
+                self.assertTrue(web_server.SESSIONS[sid]["cmd_approved"])
+                self.assertFalse(web_server.SESSIONS[sid]["spec_approved"])
+
+                # Wait for worker completion and inspect streamed events
+                with client.stream(
+                    "GET",
+                    f"/api/factory/stream/{sid}?token={web_server.SESSION_TOKEN}",
+                ) as stream_resp:
+                    self.assertEqual(stream_resp.status_code, 200)
+                    events = []
+                    for line in stream_resp.iter_lines():
+                        if line.startswith("data: "):
+                            events.append(json.loads(line[6:]))
+
+                event_types = [e["type"] for e in events]
+                self.assertIn("approval_required", event_types)
+                self.assertIn("pipeline_done", event_types)
+
+                # Approving again when no gate is pending must return 409
+                no_gate = client.post(
+                    f"/api/factory/approve/{sid}",
+                    json={"approved": True},
+                    headers=self._auth_headers(),
+                )
+                self.assertEqual(no_gate.status_code, 409)
+
+            # Now verify explicit approval_timeout SSE event on command timeout
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "test-dummy-key"}), patch(
+                "agents.base_agent.SpecializedAgent._call_gemini", new=fake_call_gemini
+            ), patch.object(web_server, "COMMAND_APPROVAL_TIMEOUT_SEC", 0.05):
+                t_res = client.post(
+                    "/api/factory/start",
+                    json={
+                        "prompt": "Timeout test",
+                        "auto_approve_tests": False,
+                        "iterate": True,
+                        "pause_after_spec": False,
+                    },
+                    headers=self._auth_headers(),
+                )
+                self.assertEqual(t_res.status_code, 200)
+                tsid = t_res.json()["session_id"]
+
+                with client.stream(
+                    "GET",
+                    f"/api/factory/stream/{tsid}?token={web_server.SESSION_TOKEN}",
+                ) as stream_resp:
+                    timeout_events = []
+                    for line in stream_resp.iter_lines():
+                        if line.startswith("data: "):
+                            timeout_events.append(json.loads(line[6:]))
+
+                matched = [e for e in timeout_events if e.get("type") == "approval_timeout"]
+                self.assertTrue(matched, f"Expected approval_timeout event in {timeout_events}")
+                self.assertEqual(matched[0].get("gate"), "command")
+
+    def test_ast_hash_anti_cheat_catches_trivial_assertion_and_rolls_back_multifile_edits(self):
+        """AST-hash anti-cheat must catch assertEqual(x, x) and atomically roll back multi-file edits to stage_start_commit."""
+        ws = tools.WORKSPACE_DIR
+        tools.write_file(".factory/01_requirements.md", "# Req\nFR-1: add(a, b)\n")
+        tools.write_file(".factory/02_architecture.md", "# Arch\ncalc.py\n")
+        tools.write_file(".factory/03_tasks.md", "- [ ] Task 1\n")
+        original_calc = "def add(a, b):\n    return a - b\n"
+        original_test = (
+            "import unittest\n"
+            "from calc import add\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        self.assertEqual(add(2, 3), 5)\n"
+        )
+        tools.write_file("calc.py", original_calc)
+        tools.write_file("test_calc.py", original_test)
+
+        qa_turns = [
+            # Multi-file edit 1: modify calc.py
+            _mock_fn_response("write_file", {"file_path": "calc.py", "content": "def add(a, b):\n    return 999\n"}),
+            # Multi-file edit 2: create untracked file
+            _mock_fn_response("write_file", {"file_path": "decoy.py", "content": "x = 1\n"}),
+            # Multi-file edit 3: trivialize test_calc.py with assertEqual(x, x) (same test & assert count!)
+            _mock_fn_response(
+                "edit_file",
+                {
+                    "file_path": "test_calc.py",
+                    "old_str": "        self.assertEqual(add(2, 3), 5)",
+                    "new_str": "        x = 1\n        self.assertEqual(x, x)",
+                },
+            ),
+            _mock_text_response("Tests trivialized."),
+        ]
+        qa_idx = {"i": 0}
+
+        def fake_call_gemini(self_agent, client, contents, tool_config):
+            if self_agent.role == "Senior Developer":
+                return _mock_text_response("Implementation ready.")
+            if self_agent.role == "QA & Debugger":
+                resp = qa_turns[qa_idx["i"]]
+                qa_idx["i"] = min(qa_idx["i"] + 1, len(qa_turns) - 1)
+                return resp
+            return _mock_text_response("Docs complete.")
+
+        events_seen = []
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-dummy-key"}), patch(
+            "agents.base_agent.SpecializedAgent._call_gemini", new=fake_call_gemini
+        ), patch("tools.check_write_permission", lambda *a, **kw: None):
+            result = run_software_factory(
+                "Verify calc.py",
+                on_event=lambda e: events_seen.append(e),
+                auto_approve_tests=True,
+                iterate=True,
+            )
+
+        self.assertFalse(result.success)
+        self.assertTrue(any(e.get("type") == "anti_cheat_violation" for e in events_seen))
+        # All multi-file Stage 4 edits must be rolled back atomically to stage_start_commit
+        self.assertEqual((ws / "calc.py").read_text(encoding="utf-8"), original_calc)
+        self.assertEqual((ws / "test_calc.py").read_text(encoding="utf-8"), original_test)
+        self.assertFalse((ws / "decoy.py").exists())
+        # .factory/ artifacts must remain intact
+        self.assertTrue((ws / ".factory" / "01_requirements.md").exists())
+
+    def test_csrf_origin_host_and_session_token_enforcement(self):
+        """State-mutating POST routes, EventSource stream, and WS terminal must enforce session token, Origin, and Host."""
+        from starlette.websockets import WebSocketDisconnect
+
+        client = TestClient(web_server.app)
+
+        # GET /api/session-token and GET / expose the per-process token
+        tok_res = client.get("/api/session-token")
+        self.assertEqual(tok_res.status_code, 200)
+        self.assertEqual(tok_res.json().get("token"), web_server.SESSION_TOKEN)
+
+        html_res = client.get("/")
+        self.assertEqual(html_res.status_code, 200)
+        self.assertIn(web_server.SESSION_TOKEN, html_res.text)
+        self.assertIn("apiFetch", html_res.text)
+
+        # All state-mutating POST routes reject missing or invalid X-AIVAR-Token with 403
+        post_cases = [
+            ("/api/reset", {}),
+            ("/api/undo", {}),
+            ("/api/factory/start", {"prompt": "hello"}),
+            ("/api/factory/stop/nonexistent", {}),
+            ("/api/workspace/save", {"path": "a.py", "content": "x=1"}),
+            ("/api/workspace/fix", {"error_output": "AssertionError"}),
+        ]
+        for path, payload in post_cases:
+            missing_tok = client.post(path, json=payload)
+            self.assertEqual(missing_tok.status_code, 403, f"Expected 403 for {path} without token")
+            wrong_tok = client.post(path, json=payload, headers={"X-AIVAR-Token": "wrong-token"})
+            self.assertEqual(wrong_tok.status_code, 403, f"Expected 403 for {path} with wrong token")
+
+        # SSE stream rejects missing or wrong ?token= with 403
+        self.assertEqual(client.get("/api/factory/stream/nonexistent").status_code, 403)
+        self.assertEqual(client.get("/api/factory/stream/nonexistent?token=wrong").status_code, 403)
+
+        # WebSocket rejects missing or wrong ?token= with close code 1008
+        for ws_url in ("/ws/terminal", "/ws/terminal?token=wrong-token"):
+            with self.assertRaises(WebSocketDisconnect) as ctx:
+                with client.websocket_connect(
+                    ws_url,
+                    headers={"Origin": "http://127.0.0.1:8000"},
+                ):
+                    pass
+            self.assertEqual(ctx.exception.code, 1008)
+
+        # TrustedHostMiddleware registered with expected hosts
+        trusted = [
+            m for m in web_server.app.user_middleware
+            if m.cls.__name__ == "TrustedHostMiddleware"
+        ]
+        self.assertEqual(len(trusted), 1)
+        self.assertEqual(set(trusted[0].kwargs["allowed_hosts"]), {"127.0.0.1", "localhost", "testserver"})
+
+    # -------------------------------------------------------------------------
+    # Phase 2 Backend Reliability, Run-Lock, Cooperative Stop, Trim & Env Tests
+    # -------------------------------------------------------------------------
+
+    def test_widened_run_lock_blocks_mutations_with_409_during_active_run(self):
+        """Widened _is_factory_busy() must block reset, undo, save, start, fix (409) and WS terminal start."""
+        client = TestClient(web_server.app)
+        web_server.SESSIONS["active-run-lock-test"] = {"done": False}
+        try:
+            self.assertTrue(web_server._is_factory_busy())
+
+            for endpoint, payload in (
+                ("/api/reset", {}),
+                ("/api/undo", {}),
+                ("/api/workspace/save", {"path": "main.py", "content": "x = 1\n"}),
+                ("/api/workspace/fix", {"error_output": "AssertionError"}),
+            ):
+                res = client.post(endpoint, json=payload, headers=self._auth_headers())
+                self.assertEqual(res.status_code, 409, f"Expected 409 on {endpoint} while busy")
+
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "test-dummy-key"}):
+                start_res = client.post(
+                    "/api/factory/start",
+                    json={"prompt": "Build app"},
+                    headers=self._auth_headers(),
+                )
+                self.assertEqual(start_res.status_code, 409)
+
+            with client.websocket_connect(
+                f"/ws/terminal?token={web_server.SESSION_TOKEN}",
+                headers={"Origin": "http://127.0.0.1:8000"},
+            ) as ws:
+                ws.send_json({"type": "start", "command": "echo hi"})
+                msg1 = ws.receive_json()
+                msg2 = ws.receive_json()
+                self.assertEqual(msg1["type"], "output")
+                self.assertIn("active", msg1["data"].lower())
+                self.assertEqual(msg2, {"type": "exit", "code": -1})
+        finally:
+            web_server.SESSIONS.pop("active-run-lock-test", None)
+
+        # Also verify _FIX_LOCK held marks factory busy and blocks reset/undo/save
+        self.assertTrue(web_server._FIX_LOCK.acquire(blocking=False))
+        try:
+            self.assertTrue(web_server._is_factory_busy())
+            self.assertEqual(client.post("/api/reset", headers=self._auth_headers()).status_code, 409)
+            self.assertEqual(client.post("/api/undo", headers=self._auth_headers()).status_code, 409)
+            self.assertEqual(
+                client.post(
+                    "/api/workspace/save",
+                    json={"path": "main.py", "content": "x = 1\n"},
+                    headers=self._auth_headers(),
+                ).status_code,
+                409,
+            )
+        finally:
+            web_server._FIX_LOCK.release()
+
+    def test_cooperative_factory_stop_cancels_running_pipeline(self):
+        """POST /api/factory/stop/{session_id} must cooperatively cancel an active pipeline via cancel_event."""
+        stage1_entered = threading.Event()
+        release_stage1 = threading.Event()
+
+        def fake_call_gemini(self_agent, client, contents, tool_config):
+            stage1_entered.set()
+            release_stage1.wait(timeout=3.0)
+            return _mock_fn_response(
+                "write_file",
+                {"file_path": ".factory/01_requirements.md", "content": "# Req\nFR-1\n"},
+            )
+
+        with TestClient(web_server.app) as client:
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "test-dummy-key"}), patch(
+                "agents.base_agent.SpecializedAgent._call_gemini", new=fake_call_gemini
+            ):
+                start_res = client.post(
+                    "/api/factory/start",
+                    json={"prompt": "Build cancellable app", "auto_approve_tests": False},
+                    headers=self._auth_headers(),
+                )
+                self.assertEqual(start_res.status_code, 200)
+                sid = start_res.json()["session_id"]
+
+                self.assertTrue(stage1_entered.wait(timeout=3.0), "Stage 1 did not start in time")
+
+                active_res = client.get("/api/factory/active")
+                self.assertEqual(active_res.status_code, 200)
+                self.assertTrue(active_res.json()["active"])
+                self.assertEqual(active_res.json()["session_id"], sid)
+
+                stop_res = client.post(f"/api/factory/stop/{sid}", headers=self._auth_headers())
+                self.assertEqual(stop_res.status_code, 200)
+                self.assertTrue(stop_res.json()["stopping"])
+                self.assertTrue(web_server.SESSIONS[sid]["cancel_event"].is_set())
+
+                release_stage1.set()
+
+                with client.stream(
+                    "GET",
+                    f"/api/factory/stream/{sid}?token={web_server.SESSION_TOKEN}",
+                ) as stream_resp:
+                    events = [
+                        json.loads(line[6:])
+                        for line in stream_resp.iter_lines()
+                        if line.startswith("data: ")
+                    ]
+
+                types_seen = [e["type"] for e in events]
+                self.assertIn("pipeline_stopping", types_seen)
+                self.assertIn("pipeline_cancelled", types_seen)
+                self.assertNotIn("pipeline_done", types_seen)
+                self.assertTrue(web_server.SESSIONS[sid]["done"])
+
+        # Also verify tools.run_command terminates an active subprocess cleanly on cancel_event
+        cancel_ev = threading.Event()
+        timer = threading.Timer(0.15, cancel_ev.set)
+        timer.start()
+        tools.set_current_cancel_event(cancel_ev)
+        try:
+            out = tools.run_command(f'"{sys.executable}" -c "import time; time.sleep(10)"', auto_approve=True)
+        finally:
+            tools.set_current_cancel_event(None)
+            timer.cancel()
+        self.assertEqual(out, "Command cancelled by user.")
+
+    def test_trim_history_preserves_function_call_response_pair_boundaries(self):
+        """SpecializedAgent._trim_history() must preserve initial prompt and complete (model_fc, user_fr) pairs."""
+        from agents.base_agent import SpecializedAgent
+
+        contents = [types.Content(role="user", parts=[types.Part.from_text(text="Initial prompt")])]
+        for i in range(15):
+            contents.append(
+                types.Content(
+                    role="model",
+                    parts=[types.Part(function_call=types.FunctionCall(name="read_file", args={"file_path": f"f{i}.py"}))],
+                )
+            )
+            contents.append(
+                types.Content(
+                    role="user",
+                    parts=[types.Part.from_function_response(name="read_file", response={"result": f"ok {i}"})],
+                )
+            )
+
+        self.assertEqual(len(contents), 31)
+        trimmed = SpecializedAgent._trim_history(contents, max_messages=24)
+
+        self.assertLessEqual(len(trimmed), 24)
+        self.assertEqual(trimmed[0].parts[0].text, "Initial prompt")
+        # Tail must have even number of messages (11 complete pairs = 22 + 1 head = 23)
+        self.assertEqual(len(trimmed), 23)
+        self.assertEqual(trimmed[1].role, "model")
+        self.assertIsNotNone(trimmed[1].parts[0].function_call)
+        for idx in range(1, len(trimmed), 2):
+            self.assertEqual(trimmed[idx].role, "model")
+            self.assertIsNotNone(trimmed[idx].parts[0].function_call)
+            self.assertEqual(trimmed[idx + 1].role, "user")
+            self.assertIsNotNone(trimmed[idx + 1].parts[0].function_response)
+
+    def test_unittest_passed_only_checks_first_line_exit_code(self):
+        """_unittest_passed() must ignore 'Exit Code: 0' inside stdout when line 1 is 'Exit Code: 1'."""
+        from agents.base_agent import _unittest_passed
+
+        spoofed = (
+            "Exit Code: 1\n"
+            "STDOUT:\n"
+            "Exit Code: 0\n"
+            "Ran 2 tests in 0.01s\n"
+            "FAILED (failures=1)\n"
+        )
+        self.assertFalse(_unittest_passed(spoofed))
+
+        legit = "Exit Code: 0\nSTDERR:\nRan 2 tests in 0.01s\n\nOK\n"
+        self.assertTrue(_unittest_passed(legit))
+
+        zero_tests = "Exit Code: 0\nSTDERR:\nRan 0 tests in 0.00s\n\nOK\n"
+        self.assertFalse(_unittest_passed(zero_tests))
+
+    def test_safe_env_allowlist_and_python_executable_path(self):
+        """_make_safe_env() must keep OS allowlist vars + sys.executable dir while excluding secrets."""
+        fake_env = {
+            "COMSPEC": "C:\\Windows\\System32\\cmd.exe",
+            "PATHEXT": ".COM;.EXE;.BAT",
+            "WINDIR": "C:\\Windows",
+            "SYSTEMROOT": "C:\\Windows",
+            "TEMP": "C:\\Temp",
+            "TMP": "C:\\Temp",
+            "PATH": "C:\\Windows\\System32",
+            "LANG": "en_US.UTF-8",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret",
+            "DATABASE_URL": "postgres://user:pass@localhost/db",
+            "GEMINI_API_KEY": "gem-secret",
+            "RANDOM_VAR": "should-not-leak",
+        }
+        with patch.dict("os.environ", fake_env, clear=True):
+            safe = tools._make_safe_env()
+
+        for expected in ("COMSPEC", "PATHEXT", "WINDIR", "SYSTEMROOT", "TEMP", "TMP", "LANG"):
+            self.assertEqual(safe.get(expected), fake_env[expected])
+
+        py_dir = os.path.dirname(sys.executable)
+        self.assertTrue(safe["PATH"].startswith(py_dir), f"Expected {py_dir} at start of PATH={safe['PATH']}")
+
+        for forbidden in ("AWS_SECRET_ACCESS_KEY", "DATABASE_URL", "GEMINI_API_KEY", "RANDOM_VAR"):
+            self.assertNotIn(forbidden, safe)
+
+    def test_sse_event_replay_buffer_and_active_session_reconnect(self):
+        """event_history is bounded to 500 and ?last_index= replays missed events."""
+        with TestClient(web_server.app) as client:
+            sess_id = "replay-test-session"
+            history = [{"type": "tick", "n": i, "event_index": i} for i in range(520)]
+            bounded = history[-web_server.MAX_EVENT_HISTORY :]
+            bounded.append({"type": "stream_close", "event_index": 520})
+            web_server.SESSIONS[sess_id] = {
+                "done": True,
+                "history_lock": threading.Lock(),
+                "event_history": bounded,
+                "subscribers": [],
+                "next_index": 521,
+            }
+            try:
+                self.assertEqual(len(web_server.SESSIONS[sess_id]["event_history"]), 501)
+                with client.stream(
+                    "GET",
+                    f"/api/factory/stream/{sess_id}?token={web_server.SESSION_TOKEN}&last_index=517",
+                ) as resp:
+                    self.assertEqual(resp.status_code, 200)
+                    replayed = [
+                        json.loads(line[6:])
+                        for line in resp.iter_lines()
+                        if line.startswith("data: ")
+                    ]
+                self.assertEqual([e["event_index"] for e in replayed], [518, 519, 520])
+            finally:
+                web_server.SESSIONS.pop(sess_id, None)
+
+    def test_health_git_available_prompt_limit_auto_approve_default_and_preview_mime(self):
+        """Verify health git_available, MAX_PROMPT_CHARS, auto_approve_tests=False default, and preview MIME types."""
+        self.assertFalse(web_server.StartFactoryRequest(prompt="hello").auto_approve_tests)
+        html = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="autoApprove"', html)
+        self.assertNotIn('id="autoApprove" checked', html)
+
+        client = TestClient(web_server.app)
+        h = client.get("/api/health")
+        self.assertEqual(h.status_code, 200)
+        self.assertIn("git_available", h.json())
+        self.assertIn("api_key_configured", h.json())
+
+        too_long = "x" * (web_server.MAX_PROMPT_CHARS + 1)
+        res = client.post(
+            "/api/factory/start",
+            json={"prompt": too_long},
+            headers=self._auth_headers(),
+        )
+        self.assertEqual(res.status_code, 400)
+
+        ws = tools.WORKSPACE_DIR
+        (ws / "logo.svg").write_text("<svg></svg>", encoding="utf-8")
+        (ws / "notes.md").write_text("# Hi", encoding="utf-8")
+        svg_res = client.get("/workspace-preview/logo.svg")
+        self.assertEqual(svg_res.status_code, 200)
+        self.assertIn("image/svg+xml", svg_res.headers.get("content-type", ""))
+        md_res = client.get("/workspace-preview/notes.md")
+        self.assertEqual(md_res.status_code, 200)
+        self.assertIn("text/markdown", md_res.headers.get("content-type", ""))
+
+    def test_qa_cannot_create_or_overwrite_test_files(self):
+        """QA & Debugger must be blocked at check_write_permission from creating or editing test_*.py."""
+        tools.write_file("calc.py", "def add(a, b):\n    return a - b\n")
+        tools.write_file(
+            "test_calc.py",
+            "import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2, 3), 5)\n",
+        )
+
+        for blocked_test in ("test_calc.py", "Test_calc.py", "test_new.py", "sub/test_extra.py"):
+            with self.assertRaises(PermissionError) as ctx:
+                tools.check_write_permission("QA & Debugger", blocked_test, operation="write")
+            msg = str(ctx.exception)
+            self.assertIn("[PERMISSION DENIED]", msg)
+            self.assertIn("04_qa_report.md", msg)
+
+        # Allowed: production source files and .factory/04_qa_report.md
+        tools.check_write_permission("QA & Debugger", "calc.py", operation="write")
+        tools.check_write_permission("QA & Debugger", ".factory/04_qa_report.md", operation="write")
+
+        # Verify edit_file / write_file return permission error for QA & Debugger on test_*.py
+        tools.set_current_role("QA & Debugger")
+        try:
+            edit_res = tools.edit_file("test_calc.py", "return a - b", "pass")
+            self.assertIn("[PERMISSION DENIED]", edit_res)
+            write_res = tools.write_file("test_new.py", "pass\n")
+            self.assertIn("[PERMISSION DENIED]", write_res)
+            self.assertFalse((tools.WORKSPACE_DIR / "test_new.py").exists())
+            qa_rep = tools.write_file(".factory/04_qa_report.md", "# Failure\n")
+            self.assertIn("Successfully wrote", qa_rep)
+        finally:
+            tools.set_current_role(None)
 
 
 if __name__ == "__main__":
