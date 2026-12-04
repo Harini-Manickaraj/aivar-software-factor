@@ -951,7 +951,7 @@ def _cli_event_printer(event: Dict[str, Any]) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AIVAR Agentic Software Factory CLI")
+    parser = argparse.ArgumentParser(description="Juno AI — Agentic SDLC Workbench CLI")
     parser.add_argument("prompt", nargs="*", help="Software project specification to build")
     parser.add_argument("--auto-approve", action="store_true", help="Auto-approve QA test commands")
     parser.add_argument("--pause-after-spec", action="store_true",

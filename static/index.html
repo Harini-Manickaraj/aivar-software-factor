@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="aivar-session-token" content="" />
   <meta name="aivar-client-api" content="apiFetch" />
-  <title>AIVAR Software Factory</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23007acc'/%3E%3Cpath d='M9 22L16 8l7 14h-3.2l-1.4-3h-4.8l-1.4 3H9zm5.8-5.8h2.4L16 13.4l-1.2 2.8z' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <title>Juno AI — Agentic SDLC Workbench</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23007acc'/%3E%3Cpath d='M18 7h4v12.5a5.5 5.5 0 0 1-11 0v-1.5h3.8v1.4a1.7 1.7 0 0 0 3.2 0V7z' fill='%23ffffff'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/app.css" />
   <script src="/static/app.js" defer></script>
 </head>
@@ -14,7 +14,7 @@
   <header class="title-bar">
     <div class="title-brand">
       <span class="brand-mark" aria-hidden="true">&#9670;</span>
-      <h1>AIVAR Software Factory</h1>
+      <h1 title="Juno AI — Agentic SDLC Workbench">Juno AI</h1>
       <div class="health-badges">
         <span id="healthApiKey" class="health-pill" title="Gemini API Key Status">API Key …</span>
         <span id="healthGit" class="health-pill" title="Git Availability Status">Git …</span>
@@ -163,9 +163,9 @@
       </section>
     </section>
 
-    <aside id="rightDrawer" class="right-drawer" aria-label="AI Prompt and Factory Controls">
+    <aside id="rightDrawer" class="right-drawer" aria-label="Juno AI — Agentic SDLC Workbench Controls">
       <div class="drawer-header">
-        <span class="sidebar-title">AI Factory Controls</span>
+        <span class="sidebar-title">Juno AI — Agentic SDLC Workbench</span>
         <button type="button" id="rightDrawerCloseBtn" class="btn-xs" title="Collapse AI Prompt Panel">&#10005;</button>
       </div>
 
@@ -185,7 +185,7 @@
         </div>
       </div>
 
-      <textarea id="promptInput" placeholder="Describe the software project for the 5-agent SDLC factory to specify, architect, build, test, and document..."></textarea>
+      <textarea id="promptInput" placeholder="Describe the software project for Juno AI's 5-agent SDLC pipeline to specify, architect, build, test, and document..."></textarea>
 
       <div class="drawer-options">
         <label class="checkbox-label"><input type="checkbox" id="autoApprove" /> Auto-approve QA test runs</label>
@@ -193,7 +193,7 @@
       </div>
 
       <div class="drawer-actions">
-        <button type="button" id="runBtn" class="btn-primary" disabled>Run 5-Stage Factory</button>
+        <button type="button" id="runBtn" class="btn-primary" disabled>Run 5-Stage SDLC</button>
         <button type="button" id="iterateBtn" disabled>Iterate / Modify Existing</button>
         <button type="button" id="stopBtn" class="btn-danger" disabled>Stop</button>
       </div>

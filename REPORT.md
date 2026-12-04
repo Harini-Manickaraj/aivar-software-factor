@@ -1,7 +1,7 @@
-# Technical Project Report: AIVAR Agentic Software Factory
+# Technical Project Report: Juno AI — Agentic SDLC Workbench
 
-**Project:** Project 2 — Agentic Software Factory (Multi-Agent SDLC Ecosystem)  
-**Repository:** [Harini-Manickaraj/aivar-software-factor](https://github.com/Harini-Manickaraj/aivar-software-factor)  
+**Project:** Project 2 — Juno AI — Agentic SDLC Workbench (Multi-Agent SDLC Ecosystem)  
+**Repository:** [Harini-Manickaraj/juno-ai](https://github.com/Harini-Manickaraj/juno-ai)  
 **Author:** Harini Manickaraj  
 **Date:** December 2026  
 
@@ -15,7 +15,7 @@ In **Project 1 (`aivar-coding-agent`)**, a single autonomous ReAct agent execute
 2. **Over-Privileged Execution:** Granting shell execution during planning phases creates unnecessary safety risks.
 3. **Unbounded Debugging Loops:** Letting an LLM decide when testing is "finished" often wastes tokens or hits step limits even after all unit tests pass.
 
-**Project 2 (`aivar-software-factory`)** extends the single-agent loop into a **5-stage role-specialized Agentic Software Factory**. Five distinct agents collaborate across the Software Development Lifecycle (SDLC) through structured file artifacts inside `workspace/`, supervised by a deterministic orchestrator and a FastAPI + VS Code-style dark web workbench.
+**Project 2 (`juno-ai` — Juno AI — Agentic SDLC Workbench)** extends the single-agent loop into a **5-stage role-specialized multi-agent SDLC workbench**. Five distinct agents collaborate across the Software Development Lifecycle (SDLC) through structured file artifacts inside `workspace/`, supervised by a deterministic orchestrator and a FastAPI + VS Code-style dark web workbench.
 
 ---
 

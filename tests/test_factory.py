@@ -1503,6 +1503,44 @@ class TestAgenticSoftwareFactory(unittest.TestCase):
         finally:
             tools.set_current_role(None)
 
+    def test_gemini_http_timeout_90s_and_retry(self):
+        from agents.base_agent import SpecializedAgent
+
+        agent = SpecializedAgent(role="Tester", allowed_tools=[], system_prompt="Be concise.")
+        captured = {}
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = 0
+
+            def generate_content(self, model, contents, config):
+                self.calls += 1
+                if self.calls == 1:
+                    raise TimeoutError("The read operation timed out")
+                return _mock_text_response("Recovered after timeout")
+
+        fake_models = FakeModels()
+
+        class FakeClient:
+            def __init__(self, api_key=None, http_options=None):
+                captured["http_options"] = http_options
+                self.models = fake_models
+
+        with patch("agents.base_agent.genai.Client", FakeClient), \
+             patch("agents.base_agent.time.sleep", lambda *_args, **_kwargs: None), \
+             patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
+            result = agent.run("Hello")
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.summary, "Recovered after timeout")
+        self.assertEqual(fake_models.calls, 2)
+        self.assertIsNotNone(captured.get("http_options"))
+        self.assertEqual(captured["http_options"].timeout, 90000)
+
+        app_js = Path("static/app.js").read_text(encoding="utf-8")
+        self.assertIn("clearStaleSessionState", app_js)
+        self.assertIn("getSessionToken(true)", app_js)
+
 
 if __name__ == "__main__":
     unittest.main()

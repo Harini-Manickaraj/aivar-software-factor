@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-  const BASE_TITLE = 'AIVAR Software Factory';
+  const BASE_TITLE = 'Juno AI — Agentic SDLC Workbench';
   const ALLOWED_SAVE_EXTENSIONS = new Set(['.py', '.html', '.css', '.js', '.md', '.json', '.csv', '.txt']);
   const STAGE_KEYS = ['analyst', 'architect', 'developer', 'qa_debugger', 'writer'];
   const EXAMPLES = [
@@ -43,8 +43,10 @@
     return '';
   }
 
-  async function getSessionToken() {
-    if (!sessionToken) {
+  async function getSessionToken(forceRefresh = false) {
+    if (forceRefresh) {
+      sessionToken = '';
+    } else if (!sessionToken) {
       sessionToken = readMetaToken();
     }
     if (sessionToken) return sessionToken;
@@ -52,17 +54,38 @@
     if (res.ok) {
       const data = await res.json();
       sessionToken = data.token || '';
+      const meta = document.querySelector('meta[name="aivar-session-token"]');
+      if (meta && sessionToken) {
+        meta.content = sessionToken;
+      }
     }
     return sessionToken;
   }
 
   async function apiFetch(url, options = {}) {
-    const token = await getSessionToken();
+    const token = await getSessionToken(false);
     const headers = new Headers(options.headers || {});
     if (token) {
       headers.set('X-AIVAR-Token', token);
     }
-    return fetch(url, { ...options, headers });
+    const res = await fetch(url, { ...options, headers });
+    if (res.status === 403 && !options._retriedToken) {
+      try {
+        const body = await res.clone().json();
+        const detail = String((body && body.detail) || '').toLowerCase();
+        if (detail.includes('session token')) {
+          const fresh = await getSessionToken(true);
+          if (fresh) {
+            const retryHeaders = new Headers(options.headers || {});
+            retryHeaders.set('X-AIVAR-Token', fresh);
+            return fetch(url, { ...options, headers: retryHeaders, _retriedToken: true });
+          }
+        }
+      } catch (_err) {
+        // Non-JSON 403; return original response
+      }
+    }
+    return res;
   }
 
   function $(id) {
@@ -1148,15 +1171,51 @@
     await apiFetch('/api/factory/stop/' + currentSessionId, { method: 'POST' });
   }
 
-  async function connectFactoryStream(sessionId, fromIndex = -1) {
+  function clearStaleSessionState(statusText = 'Ready') {
     if (activeEventSource) {
       activeEventSource.close();
       activeEventSource = null;
     }
-    const streamToken = await getSessionToken();
+    isPipelineRunning = false;
+    currentSessionId = null;
+    resolvePendingApprovalBox('Session expired');
+    setStatus(statusText, '');
+    updatePromptControls();
+    updateEditorChrome();
+    document.title = BASE_TITLE;
+  }
+
+  async function connectFactoryStream(sessionId, fromIndex = -1, retryAttempted = false) {
+    if (activeEventSource) {
+      activeEventSource.close();
+      activeEventSource = null;
+    }
+    const streamToken = await getSessionToken(false);
     const url = `/api/factory/stream/${sessionId}?token=${encodeURIComponent(streamToken)}&last_index=${encodeURIComponent(fromIndex)}`;
     const es = new EventSource(url);
     activeEventSource = es;
+
+    es.addEventListener('error', async () => {
+      es.close();
+      if (activeEventSource === es) activeEventSource = null;
+
+      try {
+        if (!retryAttempted) {
+          await getSessionToken(true);
+        }
+        const activeRes = await apiFetch('/api/factory/active');
+        if (activeRes.ok) {
+          const activeData = await activeRes.json();
+          if (activeData.active && activeData.session_id === sessionId && !retryAttempted) {
+            await connectFactoryStream(sessionId, lastEventIndex, true);
+            return;
+          }
+        }
+      } catch (_err) {
+        // Server unreachable or session gone; fall through to clean reset
+      }
+      clearStaleSessionState('Ready');
+    });
 
     es.addEventListener('message', async (ev) => {
       const data = JSON.parse(ev.data);
@@ -1253,7 +1312,7 @@
         }
         await refreshWorkspace(false);
       } else if (data.type === 'pipeline_done') {
-        setStatus('Factory Succeeded', 'done');
+        setStatus('Workbench Succeeded', 'done');
         addFeedText(
           'Pipeline Complete!',
           `Total: ${data.total_steps} steps, ${data.total_tokens} tokens in ${data.total_elapsed_sec}s.`,
@@ -1280,9 +1339,15 @@
   async function reconnectActiveSession() {
     try {
       const res = await apiFetch('/api/factory/active');
-      if (!res.ok) return;
+      if (!res.ok) {
+        clearStaleSessionState('Ready');
+        return;
+      }
       const data = await res.json();
-      if (!data.active || !data.session_id) return;
+      if (!data.active || !data.session_id) {
+        clearStaleSessionState('Ready');
+        return;
+      }
 
       currentSessionId = data.session_id;
       lastEventIndex = -1;
@@ -1301,7 +1366,7 @@
       switchBottomTab('activity');
       await connectFactoryStream(data.session_id, -1);
     } catch (_err) {
-      // Ignore startup reconnect issues
+      clearStaleSessionState('Ready');
     }
   }
 

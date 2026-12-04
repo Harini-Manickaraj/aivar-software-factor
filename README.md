@@ -1,13 +1,13 @@
-# AIVAR Agentic Software Factory
+# Juno AI — Agentic SDLC Workbench
 
-An autonomous multi-agent Software Development Lifecycle (SDLC) factory that turns a natural-language feature prompt into a tested, documented Python codebase across five specialized agent stages.
+An autonomous multi-agent Software Development Lifecycle (SDLC) workbench that turns a natural-language feature prompt into a tested, documented Python codebase across five specialized agent stages.
 
 ---
 
 ## Evolution: Project 1 -> Project 2
 
 * **Project 1 (`aivar-coding-agent`):** Built a single autonomous ReAct execution loop (`plan -> tool call -> observe -> decide -> stop`) capable of reading/editing files and running shell commands inside a workspace directory.
-* **Project 2 (`aivar-software-factory`):** Extracts Project 1's core ReAct loop into `agents/base_agent.py` and scales it into a **5-stage collaborative SDLC ecosystem** (`pipeline/orchestrator.py`), adding role-based least-privilege tool scoping (`agents/roles.py`), path-resolve-first write ACLs (`tools.py`), structured `.factory/` artifact handoffs, deterministic pre-flight `unittest` verification, AST-hash anti-cheat rollbacks, and a FastAPI + VS Code-style dark web workbench (`web_server.py`, `static/index.html`, `static/app.css`, `static/app.js`).
+* **Project 2 (`juno-ai` — Juno AI — Agentic SDLC Workbench):** Extracts Project 1's core ReAct loop into `agents/base_agent.py` and scales it into a **5-stage collaborative SDLC ecosystem** (`pipeline/orchestrator.py`), adding role-based least-privilege tool scoping (`agents/roles.py`), path-resolve-first write ACLs (`tools.py`), structured `.factory/` artifact handoffs, deterministic pre-flight `unittest` verification, AST-hash anti-cheat rollbacks, and a FastAPI + VS Code-style dark web workbench (`web_server.py`, `static/index.html`, `static/app.css`, `static/app.js`).
 
 ---
 
@@ -83,46 +83,54 @@ For architectural diagrams, design trade-offs, and evaluation reflections, see [
 ### Windows (PowerShell)
 
 ```powershell
-# 1. Create and activate a virtual environment, then install dependencies
+# 1. Clone the repository
+git clone https://github.com/Harini-Manickaraj/juno-ai.git
+cd juno-ai
+
+# 2. Create and activate a virtual environment, then install dependencies
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# 2. Configure your Gemini API key (supports AIVAR_ENV_FILE, ~/.aivar/.env, or repo .env)
+# 3. Configure your Gemini API key (supports AIVAR_ENV_FILE, ~/.aivar/.env, or repo .env)
 Copy-Item .env.example .env
 # Edit .env -> GEMINI_API_KEY=your_api_key_here
 
-# 3. Run the 5-Stage Factory CLI
+# 4. Run the 5-Stage SDLC CLI
 python -m pipeline.orchestrator --auto-approve "Build a Python password strength checker module password_checker.py with unit tests."
 
-# 4. Launch the 5-Stage Web Workbench UI
+# 5. Launch the Juno AI Web Workbench UI
 python -m uvicorn web_server:app --port 8000
 # Open http://127.0.0.1:8000 in your browser
 
-# 5. Run the automated unit & integration test suite
+# 6. Run the automated unit & integration test suite
 python -m unittest discover -s tests -v
 ```
 
 ### Linux / macOS (bash)
 
 ```bash
-# 1. Create and activate a virtual environment, then install dependencies
+# 1. Clone the repository
+git clone https://github.com/Harini-Manickaraj/juno-ai.git
+cd juno-ai
+
+# 2. Create and activate a virtual environment, then install dependencies
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. Configure your Gemini API key (supports AIVAR_ENV_FILE, ~/.aivar/.env, or repo .env)
+# 3. Configure your Gemini API key (supports AIVAR_ENV_FILE, ~/.aivar/.env, or repo .env)
 cp .env.example .env
 # Edit .env -> GEMINI_API_KEY=your_api_key_here
 
-# 3. Run the 5-Stage Factory CLI
+# 4. Run the 5-Stage SDLC CLI
 python -m pipeline.orchestrator --auto-approve "Build a Python password strength checker module password_checker.py with unit tests."
 
-# 4. Launch the 5-Stage Web Workbench UI
+# 5. Launch the Juno AI Web Workbench UI
 python -m uvicorn web_server:app --port 8000
 # Open http://127.0.0.1:8000 in your browser
 
-# 5. Run the automated unit & integration test suite
+# 6. Run the automated unit & integration test suite
 python -m unittest discover -s tests -v
 ```
 

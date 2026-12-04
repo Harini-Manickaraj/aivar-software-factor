@@ -174,9 +174,17 @@ class SpecializedAgent:
                 except Exception as exc:
                     last_err = exc
                     msg = str(exc)
-                    if "404" in msg or "not found" in msg.lower():
+                    lower_msg = msg.lower()
+                    if "404" in msg or "not found" in lower_msg:
                         break
-                    if any(code in msg for code in ("429", "500", "502", "503", "504")):
+                    is_timeout = (
+                        isinstance(exc, TimeoutError)
+                        or type(exc).__name__ in ("ReadTimeout", "ConnectTimeout", "WriteTimeout", "PoolTimeout", "TimeoutException", "TimeoutError")
+                        or "timed out" in lower_msg
+                        or "readtimeout" in lower_msg
+                    )
+                    is_transient_status = any(code in msg for code in ("429", "500", "502", "503", "504"))
+                    if is_timeout or is_transient_status:
                         if attempt < max_attempts - 1:
                             time.sleep(min(2.0, 1.0 * (attempt + 1)))
                             continue
@@ -200,7 +208,7 @@ class SpecializedAgent:
                 error="Missing GEMINI_API_KEY in .env",
             )
 
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=30000, retry_options=types.HttpRetryOptions(attempts=1)))
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=90000, retry_options=types.HttpRetryOptions(attempts=1)))
         tool_decls = self._build_tool_declarations(client)
         contents: List[types.Content] = [
             types.Content(role="user", parts=[types.Part.from_text(text=task_prompt)])

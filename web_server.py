@@ -59,7 +59,7 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="AIVAR Agentic Software Factory Workbench", lifespan=_lifespan)
+app = FastAPI(title="Juno AI — Agentic SDLC Workbench", lifespan=_lifespan)
 
 # Restrict CORS to localhost origins only — no wildcard
 app.add_middleware(
